@@ -1,4 +1,21 @@
 services:
+  ml_service:
+    build:
+      context: ../ml_service
+      dockerfile: Dockerfile
+    ports:
+      - "8002:8002"
+    environment:
+      MODEL_PATH: /app/model_registry/best_salary_model.pkl
+      DATA_PATH: /app/archive/Salary_Data.csv
+      MODEL_TYPE: ${MODEL_TYPE:-auto}
+      ML_SALARY_CURRENCY: ${ML_SALARY_CURRENCY:-}
+      ML_SALARY_PERIOD: ${ML_SALARY_PERIOD:-}
+    volumes:
+      - ../ml_service/archive:/app/archive
+      - ../ml_service/model_registry:/app/model_registry
+      - ../ml_service/output:/app/output
+    restart: unless-stopped
   api:
     build: .
     ports:
@@ -8,9 +25,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://comphub:comphub@postgres:5432/comphub
       JWT_SECRET: ${JWT_SECRET:-local-compose-change-before-deployment}
       REDIS_URL: redis://redis:6379/0
-      MODEL_PATH: /ml_engine/artifacts/xgboost_salary_v1.pkl
-      SHAP_EXPLAINER_PATH: /ml_engine/artifacts/shap_explainer_v1.pkl
-      SCALER_PIPELINE_PATH: /ml_engine/artifacts/scaler_pipeline_v1.pkl
+      ML_SERVICE_URL: http://ml_service:8002
       CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID}
       FIREBASE_SERVICE_ACCOUNT_PATH: /run/secrets/firebase-service-account.json
@@ -20,9 +35,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      ml_service:
+        condition: service_started
     restart: unless-stopped
     volumes:
-      - ../ml_engine/artifacts:/ml_engine/artifacts:ro
       - type: bind
         source: ${FIREBASE_SERVICE_ACCOUNT_PATH}
         target: /run/secrets/firebase-service-account.json
@@ -34,16 +50,12 @@ services:
       DATABASE_URL: postgresql+asyncpg://comphub:comphub@postgres:5432/comphub
       JWT_SECRET: ${JWT_SECRET:-local-compose-change-before-deployment}
       REDIS_URL: redis://redis:6379/0
-      MODEL_PATH: /ml_engine/artifacts/xgboost_salary_v1.pkl
-      SHAP_EXPLAINER_PATH: /ml_engine/artifacts/shap_explainer_v1.pkl
-      SCALER_PIPELINE_PATH: /ml_engine/artifacts/scaler_pipeline_v1.pkl
+      ML_SERVICE_URL: http://ml_service:8002
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_started
-    volumes:
-      - ../ml_engine/artifacts:/ml_engine/artifacts:ro
   postgres:
     image: postgres:16-alpine
     environment:

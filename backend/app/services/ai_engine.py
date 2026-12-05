@@ -1,75 +1,83 @@
-from pathlib import Path
+"""Async HTTP client delegating salary inference and SHAP analysis to ml_service."""
+from __future__ import annotations
+
+from fastapi import HTTPException
+import httpx
 
 from app.core.config import settings
-from app.schemas.ai import AIPredictInput, AIPredictOutput, FeatureContribution
+from app.schemas.ai import AIMetadataOutput, AIPredictInput, AIPredictOutput
 
 
 class SalaryPredictionService:
-    """Uses a loaded model when available; otherwise exposes a transparent demo baseline."""
+    """Thin HTTP adapter connecting the HR backend to the standalone ML microservice."""
 
-    def __init__(self) -> None:
-        self.model = None
-        self.preprocessor = None
-        self.explainer = None
-        model_path: Path = settings.model_path
-        preprocessor_path: Path = settings.scaler_pipeline_path
-        if model_path.is_file() and preprocessor_path.is_file():
-            try:
-                import joblib
-                self.model = joblib.load(model_path)
-                self.preprocessor = joblib.load(preprocessor_path)
-                if settings.shap_explainer_path.is_file():
-                    self.explainer = joblib.load(settings.shap_explainer_path)
-            except Exception:
-                # Missing or incompatible optional artifacts must not prevent API startup.
-                self.model = None
-                self.preprocessor = None
-                self.explainer = None
+    @property
+    def _base_url(self) -> str:
+        return settings.ml_service_url.rstrip("/")
 
-    def predict(self, payload: AIPredictInput) -> AIPredictOutput:
-        if self.model is not None:
-            import pandas as pd
+    async def get_metadata(self) -> AIMetadataOutput:
+        try:
+            async with httpx.AsyncClient(timeout=settings.ml_service_timeout) as client:
+                response = await client.get(f"{self._base_url}/metadata")
+                response.raise_for_status()
+                data = response.json()
+                return AIMetadataOutput(service_available=True, **data)
+        except httpx.HTTPError as exc:
+            return AIMetadataOutput(
+                service_available=False,
+                model_loaded=False,
+                message=(
+                    f"Không kết nối được tới ML Service ({self._base_url}). "
+                    f"Hãy kiểm tra container ml_service đã chạy chưa ({exc.__class__.__name__})."
+                ),
+            )
 
-            features = pd.DataFrame([{
-                "current_salary": payload.current_salary,
-                "kpi_score": payload.kpi_score,
-                "soft_skill_score": payload.soft_skill_score,
-                "years_experience": payload.years_experience,
-                "certification_count": payload.certification_count,
-                "kpi_skill_interaction": payload.kpi_score * payload.soft_skill_score,
-                "experience_adjusted_kpi": payload.kpi_score / (payload.years_experience + 1.0),
-            }])
-            transformed = self.preprocessor.transform(features)
-            median = float(self.model.predict(transformed)[0])
-            version = "xgboost_salary_v1"
-            method = "XGBoost prediction; SHAP explainer unavailable"
-            contributions: list[FeatureContribution] = []
-            disclaimer = "Model output is advisory and requires human review before any compensation decision."
-            if self.explainer is not None:
-                try:
-                    raw_values = self.explainer(transformed).values[0]
-                    names = ["Current salary", "KPI", "Soft skills", "Experience", "Certifications", "KPI × skills", "Experience-adjusted KPI"]
-                    contributions = [FeatureContribution(feature=name, impact=float(value), explanation="SHAP feature contribution for this prediction.") for name, value in zip(names, raw_values)]
-                    method = "SHAP"
-                except (AttributeError, TypeError, ValueError, IndexError):
-                    method = "XGBoost prediction; SHAP explanation failed"
-        else:
-            median = payload.current_salary + (payload.kpi_score - 80) * 150_000 + (payload.soft_skill_score - 4) * 500_000 + (payload.years_experience - 5) * 100_000 + payload.certification_count * 500_000
-            version = "baseline-demo-v1"
-            method = "transparent baseline contributions (not SHAP)"
-            contributions = [
-                FeatureContribution(feature="KPI", impact=(payload.kpi_score - 80) * 150_000, explanation="Difference from baseline KPI score of 80."),
-                FeatureContribution(feature="Soft skills", impact=(payload.soft_skill_score - 4) * 500_000, explanation="Difference from baseline score of 4/5."),
-                FeatureContribution(feature="Experience", impact=(payload.years_experience - 5) * 100_000, explanation="Difference from baseline experience of 5 years."),
-                FeatureContribution(feature="Certifications", impact=payload.certification_count * 500_000, explanation="Demo assumption of 500,000 VND per certification."),
-            ]
-            disclaimer = "Demo estimate only. No trained model is installed; this is not a real salary recommendation. Human review is required."
-        median = max(0, median)
-        return AIPredictOutput(
-            min_salary=round(median * 0.9), median_salary=round(median), max_salary=round(median * 1.1),
-            change_percent=round((median / payload.current_salary - 1) * 100, 2), model_version=version,
-            explanation_method=method, contributions=contributions, disclaimer=disclaimer,
-        )
+    async def reload_model(self) -> AIMetadataOutput:
+        try:
+            async with httpx.AsyncClient(timeout=settings.ml_service_timeout) as client:
+                response = await client.post(f"{self._base_url}/reload")
+                response.raise_for_status()
+                data = response.json()
+                return AIMetadataOutput(service_available=True, **data)
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Không thể nạp lại mô hình từ ML Service ({self._base_url}): {exc}",
+            ) from exc
+
+    async def predict(self, payload: AIPredictInput) -> AIPredictOutput:
+        body = payload.model_dump(mode="json", by_alias=False)
+        try:
+            async with httpx.AsyncClient(timeout=settings.ml_service_timeout) as client:
+                response = await client.post(f"{self._base_url}/predict", json=body)
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    f"Không kết nối được tới ML Service ({self._base_url}). "
+                    "Kiểm tra xem container ml_service đã khởi động chưa."
+                ),
+            ) from exc
+
+        if response.status_code in (422, 503):
+            detail = self._extract_error_detail(response)
+            raise HTTPException(status_code=response.status_code, detail=detail)
+
+        if response.status_code >= 400:
+            detail = self._extract_error_detail(response)
+            raise HTTPException(status_code=502, detail=f"ML Service error: {detail}")
+
+        return AIPredictOutput(**response.json())
+
+    @staticmethod
+    def _extract_error_detail(response: httpx.Response) -> str:
+        try:
+            data = response.json()
+            if isinstance(data, dict) and "detail" in data:
+                return str(data["detail"])
+        except ValueError:
+            pass
+        return response.text or f"HTTP {response.status_code}"
 
 
 salary_prediction_service = SalaryPredictionService()

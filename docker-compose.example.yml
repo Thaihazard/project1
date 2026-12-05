@@ -1,0 +1,98 @@
+# Example full-stack Docker Compose with dedicated ML Microservice (Option 3).
+# Copy or merge the `ml_service` block + `ML_SERVICE_URL` env into your server's docker-compose.yml.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: comphub_postgres
+    environment:
+      POSTGRES_DB: comphub
+      POSTGRES_USER: comphub
+      POSTGRES_PASSWORD: comphub_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U comphub -d comphub"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: comphub_redis
+    restart: unless-stopped
+
+  ml_service:
+    build:
+      context: ./ml_service
+      dockerfile: Dockerfile
+    container_name: comphub_ml_service
+    environment:
+      DATA_PATH: /app/archive/Salary_Data.csv
+      MODEL_PATH: /app/model_registry/best_salary_model.pkl
+      MODEL_TYPE: ${MODEL_TYPE:-auto}
+      ML_SALARY_CURRENCY: ${ML_SALARY_CURRENCY:-}
+      ML_SALARY_PERIOD: ${ML_SALARY_PERIOD:-}
+    volumes:
+      - ./ml_service/archive:/app/archive
+      - ./ml_service/model_registry:/app/model_registry
+      - ./ml_service/output:/app/output
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: comphub_backend
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+asyncpg://comphub:comphub_password@postgres:5432/comphub
+      JWT_SECRET: ${JWT_SECRET:-homelab-linux-secret-key-change-me-32chars}
+      REDIS_URL: redis://redis:6379/0
+      ML_SERVICE_URL: http://ml_service:8002
+      CORS_ORIGINS: '["https://${DOMAIN}", "http://localhost:3000", "http://127.0.0.1:3000"]'
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID}
+      FIREBASE_SERVICE_ACCOUNT_PATH: /app/firebase-key.json
+      FIREBASE_AUTH_EMAIL_MAP: ${FIREBASE_AUTH_EMAIL_MAP}
+    volumes:
+      - ./backend/firebase-key.json:/app/firebase-key.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      ml_service:
+        condition: service_started
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: comphub_worker
+    command: ["celery", "-A", "app.core.celery_app.celery_app", "worker", "--loglevel=info"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://comphub:comphub_password@postgres:5432/comphub
+      JWT_SECRET: ${JWT_SECRET:-homelab-linux-secret-key-change-me-32chars}
+      REDIS_URL: redis://redis:6379/0
+      ML_SERVICE_URL: http://ml_service:8002
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: comphub_frontend
+    ports:
+      - "0.0.0.0:3000:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

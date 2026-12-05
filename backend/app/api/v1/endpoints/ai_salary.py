@@ -7,29 +7,47 @@ from app.api.deps import get_current_user, require_roles
 from app.core.database import get_db
 from app.models.ai_prediction import AIPrediction
 from app.models.user import User
-from app.schemas.ai import AIPredictInput, AIPredictOutput, BudgetSimulationInput
+from app.schemas.ai import AIMetadataOutput, AIPredictInput, AIPredictOutput, BudgetSimulationInput
 from app.services.ai_engine import salary_prediction_service
 
 router = APIRouter(prefix="/ai-salary", tags=["ai-salary"])
 
 
+@router.get("/metadata", response_model=AIMetadataOutput)
+async def get_ai_metadata(_: User = Depends(get_current_user)) -> AIMetadataOutput:
+    return await salary_prediction_service.get_metadata()
+
+
+@router.post("/reload", response_model=AIMetadataOutput)
+async def reload_ai_model(_: User = Depends(require_roles("hr"))) -> AIMetadataOutput:
+    return await salary_prediction_service.reload_model()
+
+
 @router.post("/predict", response_model=AIPredictOutput)
-async def predict_salary(payload: AIPredictInput, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> AIPredictOutput:
+async def predict_salary(
+    payload: AIPredictInput,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AIPredictOutput:
     return await _predict_and_record(payload, user, db)
 
 
 @router.post("/simulate", response_model=AIPredictOutput)
-async def simulate_salary(payload: AIPredictInput, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> AIPredictOutput:
+async def simulate_salary(
+    payload: AIPredictInput,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AIPredictOutput:
     return await _predict_and_record(payload, user, db)
 
 
 async def _predict_and_record(payload: AIPredictInput, user: User, db: AsyncSession) -> AIPredictOutput:
-    result = salary_prediction_service.predict(payload)
+    result = await salary_prediction_service.predict(payload)
     db.add(AIPrediction(
         id=f"AIP-{uuid4().hex[:20].upper()}",
         employee_id=user.employee_id,
         created_by=user.id,
-        input_features=payload.model_dump(mode="json"),
+        input_features=result.resolved_features or payload.model_dump(mode="json"),
         predicted_min=result.min_salary,
         predicted_median=result.median_salary,
         predicted_max=result.max_salary,

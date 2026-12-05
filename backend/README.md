@@ -4,18 +4,15 @@ FastAPI backend with versioned endpoints, async SQLAlchemy persistence, JWT/RBAC
 
 ## Run locally
 
-From the repository root, install backend and ML inference dependencies, then start the API:
+From the repository root, install backend dependencies and start the API:
 
 ```bash
-# 1. Install dependencies
+# 1. Install backend dependencies (lightweight — ML runs in ml_service/)
 python -m pip install -r backend/requirements.txt
-python -m pip install -r backend/requirements-ml.txt
 
-# 2. Run API server
+# 2. Run API server (expects ml_service at ML_SERVICE_URL, default http://localhost:8002)
 python -m uvicorn app.main:app --reload --app-dir backend --port 8001
 ```
-
-> **Note on Linux/Ubuntu**: XGBoost requires `libgomp1`. Run `sudo apt-get install -y libgomp1`.
 
 The API and Swagger UI are available at `http://127.0.0.1:8001` and `http://127.0.0.1:8001/docs`. The default development database is SQLite at `backend/data/comp_hub.db`. On first startup, the API seeds a sample Q3 2026 payroll period and demo accounts. The Vite dev server proxies `/api` to `http://127.0.0.1:8001`.
 
@@ -39,11 +36,11 @@ Demo logins: `hr` / `AdminDemo123!`, `manager` / `ManagerDemo123!`, `employee` /
 
 ## Docker deployment
 
-Run `docker compose up -d --build` from the repository root to start the full stack (PostgreSQL, Redis, Celery worker, FastAPI backend, and React/Vite frontend).
+Run `docker compose up -d --build` from the repository root (see `docker-compose.example.yml`) to start the full stack: PostgreSQL, Redis, `ml_service`, Celery worker, FastAPI backend, and React/Vite frontend.
 
-Alternatively, `docker compose -f backend/docker-compose.yml up --build` starts only the backend services.
+Alternatively, `docker compose -f backend/docker-compose.yml up --build` starts PostgreSQL, Redis, `ml_service`, API, and Celery worker.
 
-When starting a fresh database, migrations apply automatically on startup (`alembic upgrade head`). No trained model artifacts are checked in by default; follow `ml_engine/README.md` to train and evaluate a model. Once trained artifacts are placed in `ml_engine/artifacts/`, the prediction endpoint automatically activates `xgboost_salary_v1` and SHAP explanations. Without artifacts, it safely reports `baseline-demo-v1`.
+When starting a fresh database, migrations apply automatically on startup (`alembic upgrade head`). Salary prediction requests (`GET /api/v1/ai-salary/metadata`, `POST /api/v1/ai-salary/predict`, `POST /api/v1/ai-salary/reload`) are forwarded via HTTP to `ml_service` (`ML_SERVICE_URL`). Follow `ml_service/README.md` to train `best_salary_model.pkl` once `Salary_Data.csv` is available.
 # Firebase Authentication with Google
 
 1. Create a Firebase project and register a Web app. In Firebase Console, enable **Authentication → Sign-in method → Google** and add `localhost` to Authorized domains.

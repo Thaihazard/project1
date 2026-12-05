@@ -24,9 +24,8 @@ class Settings(BaseSettings):
     demo_admin_password: str = "AdminDemo123!"
     demo_manager_password: str = "ManagerDemo123!"
     demo_employee_password: str = "EmployeeDemo123!"
-    model_path: Path = BACKEND_DIR.parent / "ml_engine" / "artifacts" / "xgboost_salary_v1.pkl"
-    shap_explainer_path: Path = BACKEND_DIR.parent / "ml_engine" / "artifacts" / "shap_explainer_v1.pkl"
-    scaler_pipeline_path: Path = BACKEND_DIR.parent / "ml_engine" / "artifacts" / "scaler_pipeline_v1.pkl"
+    ml_service_url: str = "http://localhost:8002"
+    ml_service_timeout: float = 15.0
 
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", env_file_encoding="utf-8", extra="ignore", protected_namespaces=())
 

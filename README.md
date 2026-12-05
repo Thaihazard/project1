@@ -1,107 +1,84 @@
 ﻿# AI CompHub
 
-AI CompHub is an end-to-end HR compensation intelligence platform featuring a modern React/Vite dashboard, a FastAPI backend with PostgreSQL/SQLite async persistence, JWT/RBAC security, payroll workflows, and an XGBoost/SHAP salary prediction machine learning engine.
+AI CompHub is an HR compensation intelligence platform combining a React/Vite dashboard, a slim FastAPI HR backend (PostgreSQL/SQLite async persistence, JWT/RBAC, payroll workflows), and a **dedicated ML microservice (`ml_service/`)** running the 19-feature salary prediction pipeline from the `ML` branch.
+
+---
+
+## 🏗️ Architecture
+
+```text
+Frontend (React/Vite) ──► Backend API (FastAPI :8000) ──► ML Service (FastAPI :8002)
+                              │                                │
+                              ├── PostgreSQL / SQLite          └── best_salary_model.pkl
+                              └── Redis / Celery                   (19 features + SHAP)
+```
+
+- `backend/` stays lightweight (no CatBoost/XGBoost/SHAP in the backend image) and talks to `ml_service` over HTTP (`ML_SERVICE_URL`).
+- `ml_service/` holds the exact ML pipeline (`preprocessing.py`, `run_pipeline.py`, `benchmark_salary_models.py`, `predict_salary.py`, `explainability.py`) plus `api_server.py`.
+- No dataset or trained model is committed to Git. The app starts cleanly before training and activates AI predictions + SHAP as soon as you provide `Salary_Data.csv` and run `run_pipeline.py`.
 
 ---
 
 ## 🚀 Quick Start with Docker
 
-To run the entire full-stack application (PostgreSQL, Redis, Backend, Celery Worker, and Frontend) in one command:
-
-```bash
-docker compose up -d --build
-```
+1. Merge/copy `docker-compose.example.yml` into your server's `docker-compose.yml` (ensuring `ml_service` is included and `backend` has `ML_SERVICE_URL=http://ml_service:8002`).
+2. Build and start all services:
+   ```bash
+   docker compose up -d --build
+   ```
+3. **Once you have your real 19-column `Salary_Data.csv`**, place it at `ml_service/archive/Salary_Data.csv` and train directly inside the `ml_service` container:
+   ```bash
+   docker compose exec ml_service python run_pipeline.py
+   ```
+4. Reload the newly trained model (either click **Nạp lại mô hình (Reload)** in the HR dashboard or run):
+   ```bash
+   docker compose restart ml_service
+   ```
 
 ### Access URLs
-- **Web Dashboard (Frontend)**: [http://localhost:3000](http://localhost:3000)
-- **Backend API & Swagger Docs**: [http://localhost:3000/docs](http://localhost:3000/docs) (or direct API at port `8000`)
+- **Web Dashboard (Frontend)**: `http://localhost:3000`
+- **Backend API & Swagger Docs**: `http://localhost:3000/docs`
 
 ---
 
 ## 💻 Local Development Setup (Without Docker)
 
-For local development with hot-reloading (uses SQLite at `backend/data/comp_hub.db` automatically):
-
-### 1. Backend (FastAPI)
-
-From the repository root:
-
+### 1. ML Microservice (`ml_service/`, port 8002)
 ```bash
-# 1. Install base API and ML inference dependencies
-python -m pip install -r backend/requirements.txt
-python -m pip install -r backend/requirements-ml.txt
+cd ml_service
+python -m pip install -r requirements.txt
+uvicorn api_server:app --reload --port 8002
+```
+*(When you have `ml_service/archive/Salary_Data.csv`, run `python run_pipeline.py` inside `ml_service/` and call `POST http://127.0.0.1:8002/reload`.)*
 
-# 2. Start the API server
+### 2. Backend API (`backend/`, port 8001)
+```bash
+python -m pip install -r backend/requirements.txt
 python -m uvicorn app.main:app --reload --app-dir backend --port 8001
 ```
+Default `ML_SERVICE_URL` is `http://localhost:8002`. Local development uses SQLite at `backend/data/comp_hub.db`.
 
-- API Base URL: `http://localhost:8001`
-- Interactive Swagger UI: `http://localhost:8001/docs`
-
-> **Note on Linux**: Ensure the OpenMP library is installed for XGBoost: `sudo apt install -y libgomp1`.
-
-### 2. Frontend (React + Vite)
-
-In another terminal:
-
+### 3. Frontend (`frontend/`, port 5173)
 ```bash
 cd frontend
-
-# Install npm dependencies (first time only)
 npm install
-
-# Start the Vite development server
 npm run dev
 ```
-
-- Web UI: `http://localhost:5173`
-- The Vite dev server automatically proxies `/api` requests to `http://localhost:8001`.
-
----
-
-## 🧠 ML Salary Model (XGBoost & SHAP)
-
-The reproducible training pipeline, benchmark scripts, and artifacts live in `ml_engine/`.
-
-```bash
-# 1. Generate realistic synthetic payroll data (if no DB records exist yet)
-python ml_engine/generate_sample_data.py
-
-# 2. Run model bake-off benchmark (Ridge, Random Forest, XGBoost with 5-Fold CV)
-python ml_engine/benchmark_models.py
-
-# 3. Train the production XGBoost model with quality gates
-python ml_engine/train_pipeline.py --data ml_engine/data/raw/payroll_training.csv --enforce-quality
-
-# 4. Verify model loading and SHAP explanation in backend
-python test_ai_connection.py
-```
-
-### Model Artifacts Layout
-Trained artifacts are stored in `ml_engine/artifacts/`:
-- `xgboost_salary_v1.pkl`: Trained XGBoost regression model.
-- `scaler_pipeline_v1.pkl`: Scikit-learn preprocessing pipeline.
-- `shap_explainer_v1.pkl`: SHAP TreeExplainer for feature importance.
-- `quality_report.json`: Metrics (MAE, RMSE, R²) and validation results.
-
-*Note: If no artifacts are installed, the backend safely falls back to a transparent `baseline-demo-v1` mode.*
 
 ---
 
 ## 🔑 Demo Logins
 
-The application seeds demo accounts on first run:
-
 | Role | Username | Password | Key Permissions |
 | :--- | :--- | :--- | :--- |
-| **HR / Admin** | `hr` | `AdminDemo123!` | Payroll approval, compensation proposals, contracts, budget simulation |
-| **Manager** | `manager` | `ManagerDemo123!` | Team attendance, leave requests, team salary overview & proposals |
-| **Employee** | `employee` | `EmployeeDemo123!` | Personal payslips, attendance check-in/out, AI salary estimation |
+| **HR / Admin** | `hr` | `AdminDemo123!` | Payroll approval, proposals, contracts, ML model status & reload |
+| **Manager** | `manager` | `ManagerDemo123!` | Team attendance, leave requests, team overview |
+| **Employee** | `employee` | `EmployeeDemo123!` | Personal payslips, attendance, 19-feature AI salary prediction + SHAP |
 
-> Change these passwords and `JWT_SECRET` in `.env` before exposing to a production environment.
+> Change demo passwords and `JWT_SECRET` in `.env` before exposing to production.
 
 ---
 
 ## 📚 Documentation
 - [Backend Architecture & API Docs](backend/README.md)
-- [ML Engine Pipeline & Data Contracts](ml_engine/README.md)
+- [ML Microservice Pipeline & Training Guide](ml_service/README.md)
