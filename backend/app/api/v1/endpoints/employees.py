@@ -4,22 +4,31 @@ import secrets
 from datetime import date
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.exc import IntegrityError
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_roles
+from app.api.deps import get_current_user, require_roles
 from app.core.database import get_db
 from app.core.security import hash_password
 from app.crud.crud_employee import list_employees
-from app.models.employee import Employee
 from app.models.compensation_history import EmployeeCompensationHistory
-from app.models.performance_assessment import EmployeePerformanceAssessment
+from app.models.employee import Employee
 from app.models.payroll import PayPeriod, PaySlip
+from app.models.performance_assessment import EmployeePerformanceAssessment
 from app.models.user import User
-from app.schemas.employee import EmployeeAssessmentCreate, EmployeeCreate, EmployeeEmailUpdate, EmployeeImportResult, EmployeeOut, EmployeeSalaryUpdate
+from app.schemas.employee import (
+    EmployeeAssessmentCreate,
+    EmployeeCreate,
+    EmployeeEmailUpdate,
+    EmployeeImportResult,
+    EmployeeOut,
+    EmployeeSalaryUpdate,
+    EmployeeUpdate,
+)
+from app.services.employee_level import infer_level_from_experience, resolve_employee_level
 from app.services.payroll_calculator import recalculate_slip
 
 router = APIRouter(prefix="/employees", tags=["employees"])
@@ -27,22 +36,71 @@ MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_IMPORT_ROWS = 500
 REQUIRED_IMPORT_COLUMNS = {"full_name", "email", "title", "department", "base_salary"}
 
+OPTIONAL_IMPORT_FIELDS = (
+    "years_experience",
+    "certification_count",
+    "hire_date",
+    "dependents_count",
+    "age",
+    "gender",
+    "education_level",
+    "job_family",
+    "seniority_level",
+    "sim_avg_hours_per_week",
+    "sim_projects_completed",
+    "sim_years_at_company",
+    "sim_num_job_changes",
+    "sim_employment_type",
+    "sim_work_mode",
+    "sim_absence_days_per_month",
+    "sim_location_cost_level",
+    "sim_company_size",
+    "sim_industry",
+    "level",
+)
+
 
 def make_employee_and_user(payload: EmployeeCreate) -> tuple[Employee, User]:
     employee_id = f"EMP-{uuid4().hex[:12].upper()}"
+    resolved_level = resolve_employee_level(payload.years_experience, payload.level)
+    exp = payload.years_experience
+    sim_years = payload.sim_years_at_company
+    if sim_years is None and exp is not None:
+        sim_years = min(1.0, exp)
+    age = payload.age
+    if age is None and exp is not None:
+        age = max(22.0, exp + 22.0)
+
     employee = Employee(
         id=employee_id,
         full_name=payload.full_name,
         email=payload.email,
         title=payload.title,
         department=payload.department,
-        level=payload.level,
+        level=resolved_level,
         role=payload.role,
         base_salary=payload.base_salary,
         kpi_score=payload.kpi_score,
         soft_skill_score=payload.soft_skill_score,
-        years_experience=payload.years_experience,
+        years_experience=exp,
         certification_count=payload.certification_count,
+        hire_date=payload.hire_date or date.today(),
+        dependents_count=payload.dependents_count,
+        age=age,
+        gender=payload.gender or "Male",
+        education_level=payload.education_level or "Bachelor's",
+        job_family=payload.job_family,
+        seniority_level=payload.seniority_level,
+        sim_avg_hours_per_week=payload.sim_avg_hours_per_week if payload.sim_avg_hours_per_week is not None else 40.0,
+        sim_projects_completed=payload.sim_projects_completed if payload.sim_projects_completed is not None else 3.0,
+        sim_years_at_company=sim_years,
+        sim_num_job_changes=payload.sim_num_job_changes if payload.sim_num_job_changes is not None else 1,
+        sim_employment_type=payload.sim_employment_type or "Full-time",
+        sim_work_mode=payload.sim_work_mode or "Hybrid",
+        sim_absence_days_per_month=payload.sim_absence_days_per_month if payload.sim_absence_days_per_month is not None else 0.5,
+        sim_location_cost_level=payload.sim_location_cost_level if payload.sim_location_cost_level is not None else 2,
+        sim_company_size=payload.sim_company_size or "51-500",
+        sim_industry=payload.sim_industry or "Technology",
     )
     # If HR leaves this blank, the random password is unusable and the employee signs in with Google.
     user = User(
@@ -56,20 +114,77 @@ def make_employee_and_user(payload: EmployeeCreate) -> tuple[Employee, User]:
     return employee, user
 
 
-async def ensure_emails_available(db: AsyncSession, emails: list[str]) -> None:
-    employee_email = await db.scalar(
-        select(Employee.email).where(func.lower(Employee.email).in_(emails)).limit(1)
-    )
-    user_email = await db.scalar(
-        select(User.email).where(func.lower(User.email).in_(emails)).limit(1)
-    )
+async def ensure_emails_available(db: AsyncSession, emails: list[str], exclude_employee_id: str | None = None) -> None:
+    emp_stmt = select(Employee.email).where(func.lower(Employee.email).in_(emails))
+    user_stmt = select(User.email).where(func.lower(User.email).in_(emails))
+    if exclude_employee_id:
+        emp_stmt = emp_stmt.where(Employee.id != exclude_employee_id)
+        user_stmt = user_stmt.where(User.employee_id != exclude_employee_id)
+    employee_email = await db.scalar(emp_stmt.limit(1))
+    user_email = await db.scalar(user_stmt.limit(1))
     if employee_email or user_email:
         raise HTTPException(status.HTTP_409_CONFLICT, "One or more email addresses are already linked to an account")
 
 
+async def _record_salary_change(
+    db: AsyncSession,
+    employee: Employee,
+    new_base_salary: int,
+    changed_by: str,
+    reason: str = "Salary updated by HR",
+) -> None:
+    if new_base_salary == employee.base_salary:
+        return
+    effective_date = date.today()
+    latest_history = await db.scalar(
+        select(EmployeeCompensationHistory)
+        .where(
+            EmployeeCompensationHistory.employee_id == employee.id,
+            EmployeeCompensationHistory.effective_to.is_(None),
+        )
+        .order_by(EmployeeCompensationHistory.effective_from.desc())
+        .limit(1)
+    )
+    if latest_history:
+        latest_history.effective_to = effective_date
+    db.add(
+        EmployeeCompensationHistory(
+            id=f"CH-{uuid4().hex[:20].upper()}",
+            employee_id=employee.id,
+            base_salary=new_base_salary,
+            effective_from=effective_date,
+            change_reason=reason,
+            changed_by=changed_by,
+        )
+    )
+    employee.base_salary = new_base_salary
+    draft_rows = await db.execute(
+        select(PaySlip, PayPeriod)
+        .join(PayPeriod, PayPeriod.id == PaySlip.pay_period_id)
+        .where(PaySlip.employee_id == employee.id, PaySlip.status == "draft")
+    )
+    for slip, period in draft_rows:
+        if period.status != "approved":
+            slip.base_salary = employee.base_salary
+            recalculate_slip(slip, dependents_count=employee.dependents_count)
+
+
+@router.get("/me", response_model=EmployeeOut)
+async def get_my_employee_profile(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> EmployeeOut:
+    if not user.employee_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No employee profile is linked to this account")
+    employee = await db.get(Employee, user.employee_id)
+    if employee is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee profile not found")
+    return employee
+
+
 @router.get("", response_model=list[EmployeeOut])
-async def employees(db: AsyncSession = Depends(get_db), _: User = Depends(require_roles("manager", "hr"))) -> list[EmployeeOut]:
-    return await list_employees(db, _.employee_id if _.role == "manager" else None)
+async def employees(db: AsyncSession = Depends(get_db), user: User = Depends(require_roles("manager", "hr"))) -> list[EmployeeOut]:
+    return await list_employees(db, user.employee_id if user.role == "manager" else None)
 
 
 @router.post("", response_model=EmployeeOut, status_code=status.HTTP_201_CREATED)
@@ -80,16 +195,89 @@ async def create_employee(
 ) -> EmployeeOut:
     await ensure_emails_available(db, [payload.email])
     employee, account = make_employee_and_user(payload)
-    db.add_all([employee, account, EmployeeCompensationHistory(
-        id=f"CH-{uuid4().hex[:20].upper()}", employee_id=employee.id,
-        base_salary=employee.base_salary, effective_from=date.today(),
-        change_reason="Initial salary on employee creation", changed_by=user.id,
-    )])
+    db.add_all(
+        [
+            employee,
+            account,
+            EmployeeCompensationHistory(
+                id=f"CH-{uuid4().hex[:20].upper()}",
+                employee_id=employee.id,
+                base_salary=employee.base_salary,
+                effective_from=employee.hire_date or date.today(),
+                change_reason="Initial salary on employee creation",
+                changed_by=user.id,
+            ),
+        ]
+    )
     try:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email or employee ID already exists") from exc
+    await db.refresh(employee)
+    return employee
+
+
+@router.patch("/{employee_id}", response_model=EmployeeOut)
+async def update_employee(
+    employee_id: str,
+    payload: EmployeeUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("hr")),
+) -> EmployeeOut:
+    employee = await db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
+
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        return employee
+
+    if "email" in updates and updates["email"] is not None:
+        if updates["email"] != (employee.email or "").lower():
+            await ensure_emails_available(db, [updates["email"]], exclude_employee_id=employee.id)
+            linked_user = await db.scalar(
+                select(User).where(User.employee_id == employee.id, User.role != "disabled")
+            )
+            if linked_user is not None:
+                linked_user.email = updates["email"]
+
+    # Validate merged ML numeric constraints before applying
+    merged_age = updates.get("age", employee.age)
+    merged_exp = updates.get("years_experience", employee.years_experience)
+    merged_tenure = updates.get("sim_years_at_company", employee.sim_years_at_company)
+    if merged_age is not None and merged_exp is not None and merged_exp > merged_age:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Số năm kinh nghiệm không được vượt quá tuổi")
+    if merged_tenure is not None and merged_exp is not None and merged_tenure > merged_exp:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Thâm niên tại công ty không được vượt quá tổng số năm kinh nghiệm",
+        )
+
+    # Auto-update level when years_experience changes unless HR explicitly supplied a level override
+    if "years_experience" in updates and "level" not in updates:
+        updates["level"] = infer_level_from_experience(updates["years_experience"])
+    elif "level" in updates and (updates["level"] is None or updates["level"].lower() == "auto"):
+        updates["level"] = infer_level_from_experience(merged_exp)
+
+    if "base_salary" in updates and updates["base_salary"] is not None:
+        await _record_salary_change(db, employee, updates.pop("base_salary"), user.id)
+
+    if "role" in updates and updates["role"] is not None:
+        linked_user = await db.scalar(
+            select(User).where(User.employee_id == employee.id, User.role != "disabled")
+        )
+        if linked_user is not None:
+            linked_user.role = updates["role"]
+
+    for field, value in updates.items():
+        setattr(employee, field, value)
+
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Email or unique field conflicts with an existing record") from exc
     await db.refresh(employee)
     return employee
 
@@ -126,12 +314,12 @@ async def import_employees(
         row_count += 1
         if row_count > MAX_IMPORT_ROWS:
             raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"CSV may contain at most {MAX_IMPORT_ROWS} employees")
-        values = {key: raw_row.get(header, "") for key, header in header_map.items()}
-        for optional_feature in ("years_experience", "certification_count"):
-            if optional_feature in values and not (values[optional_feature] or "").strip():
-                values[optional_feature] = None
-        for key, default in (("level", "Mid"), ("role", "employee"), ("kpi_score", "80"), ("soft_skill_score", "4")):
-            if not values.get(key, "").strip():
+        values: dict[str, object] = {key: raw_row.get(header, "") for key, header in header_map.items()}
+        for optional_feature in OPTIONAL_IMPORT_FIELDS:
+            if optional_feature in values and not str(values[optional_feature] or "").strip():
+                values.pop(optional_feature, None)
+        for key, default in (("role", "employee"), ("kpi_score", "80"), ("soft_skill_score", "4")):
+            if not str(values.get(key, "") or "").strip():
                 values[key] = default
         try:
             parsed.append((line_number, EmployeeCreate.model_validate(values)))
@@ -151,16 +339,27 @@ async def import_employees(
     await ensure_emails_available(db, [employee.email for _, employee in parsed])
     records = [make_employee_and_user(employee) for _, employee in parsed]
     db.add_all([record for pair in records for record in pair])
-    db.add_all([EmployeeCompensationHistory(
-        id=f"CH-{uuid4().hex[:20].upper()}", employee_id=employee.id,
-        base_salary=employee.base_salary, effective_from=date.today(),
-        change_reason="Initial salary from employee CSV import", changed_by=user.id,
-    ) for employee, _account in records])
+    db.add_all(
+        [
+            EmployeeCompensationHistory(
+                id=f"CH-{uuid4().hex[:20].upper()}",
+                employee_id=employee.id,
+                base_salary=employee.base_salary,
+                effective_from=employee.hire_date or date.today(),
+                change_reason="Initial salary from employee CSV import",
+                changed_by=user.id,
+            )
+            for employee, _account in records
+        ]
+    )
     try:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "Some email addresses or generated employee IDs already exist; no rows were imported") from exc
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Some email addresses or generated employee IDs already exist; no rows were imported",
+        ) from exc
     for employee, _user in records:
         await db.refresh(employee)
     return EmployeeImportResult(created_count=len(records), employees=[employee for employee, _user in records])
@@ -179,10 +378,11 @@ async def update_employee_email(
     email = payload.email.strip().lower()
     if len(email) > 255 or email.count("@") != 1 or any(char.isspace() for char in email):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A valid email address is required")
-    duplicate = await db.scalar(select(Employee.id).where(func.lower(Employee.email) == email, Employee.id != employee_id))
-    if duplicate:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This email is already assigned to another employee")
+    await ensure_emails_available(db, [email], exclude_employee_id=employee_id)
     employee.email = email
+    linked_user = await db.scalar(select(User).where(User.employee_id == employee.id, User.role != "disabled"))
+    if linked_user is not None:
+        linked_user.email = email
     await db.commit()
     await db.refresh(employee)
     return employee
@@ -198,32 +398,7 @@ async def update_employee_salary(
     employee = await db.get(Employee, employee_id)
     if employee is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
-    if payload.base_salary != employee.base_salary:
-        effective_date = date.today()
-        latest_history = await db.scalar(
-            select(EmployeeCompensationHistory)
-            .where(EmployeeCompensationHistory.employee_id == employee.id,
-                   EmployeeCompensationHistory.effective_to.is_(None))
-            .order_by(EmployeeCompensationHistory.effective_from.desc())
-            .limit(1)
-        )
-        if latest_history:
-            latest_history.effective_to = effective_date
-        db.add(EmployeeCompensationHistory(
-            id=f"CH-{uuid4().hex[:20].upper()}", employee_id=employee.id,
-            base_salary=payload.base_salary, effective_from=effective_date,
-            change_reason="Salary updated by HR", changed_by=user.id,
-        ))
-    employee.base_salary = payload.base_salary
-    draft_rows = await db.execute(
-        select(PaySlip, PayPeriod)
-        .join(PayPeriod, PayPeriod.id == PaySlip.pay_period_id)
-        .where(PaySlip.employee_id == employee.id, PaySlip.status == "draft")
-    )
-    for slip, period in draft_rows:
-        if period.status != "approved":
-            slip.base_salary = employee.base_salary
-            recalculate_slip(slip)
+    await _record_salary_change(db, employee, payload.base_salary, user.id)
     await db.commit()
     await db.refresh(employee)
     return employee
@@ -245,13 +420,18 @@ async def record_employee_assessment(
     for field, value in values.items():
         if value is not None:
             setattr(employee, field, value)
+    if payload.years_experience is not None:
+        employee.level = infer_level_from_experience(employee.years_experience)
     assessment = EmployeePerformanceAssessment(
-        id=f"PA-{uuid4().hex[:20].upper()}", employee_id=employee.id,
-        assessed_on=date.today(), kpi_score=employee.kpi_score,
+        id=f"PA-{uuid4().hex[:20].upper()}",
+        employee_id=employee.id,
+        assessed_on=date.today(),
+        kpi_score=employee.kpi_score,
         soft_skill_score=employee.soft_skill_score,
         years_experience=employee.years_experience,
         certification_count=employee.certification_count,
-        notes=payload.notes, assessed_by=user.id,
+        notes=payload.notes,
+        assessed_by=user.id,
     )
     db.add(assessment)
     await db.commit()
@@ -263,12 +443,14 @@ async def record_employee_assessment(
         "soft_skill_score": assessment.soft_skill_score,
         "years_experience": assessment.years_experience,
         "certification_count": assessment.certification_count,
+        "level": employee.level,
     }
 
 
 @router.delete("/{employee_id}", response_model=EmployeeOut)
 async def deactivate_employee(
     employee_id: str,
+    termination_date: date | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_roles("hr")),
 ) -> EmployeeOut:
@@ -277,6 +459,7 @@ async def deactivate_employee(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
     if employee.is_active:
         employee.is_active = False
+        employee.termination_date = termination_date or date.today()
         account = await db.scalar(
             select(User).where(User.employee_id == employee.id, User.role != "disabled")
         )
@@ -308,21 +491,25 @@ async def restore_employee(
         )
         if active_account:
             raise HTTPException(status.HTTP_409_CONFLICT, "An active account is already linked to this employee")
-        email_account = await db.scalar(
-            select(User.id).where(func.lower(User.email) == (employee.email or "").lower())
-        ) if employee.email else None
+        email_account = (
+            await db.scalar(select(User.id).where(func.lower(User.email) == (employee.email or "").lower()))
+            if employee.email
+            else None
+        )
         if email_account:
             raise HTTPException(status.HTTP_409_CONFLICT, "This email is linked to another account")
         employee.is_active = True
-        db.add(User(
-            id=f"USR-{uuid4().hex[:12].upper()}",
-            username=employee.id,
-            email=employee.email,
-            password_hash=hash_password(secrets.token_urlsafe(48)),
-            role=employee.role,
-            employee_id=employee.id,
-        ))
+        employee.termination_date = None
+        db.add(
+            User(
+                id=f"USR-{uuid4().hex[:12].upper()}",
+                username=employee.id,
+                email=employee.email,
+                password_hash=hash_password(secrets.token_urlsafe(48)),
+                role=employee.role,
+                employee_id=employee.id,
+            )
+        )
         await db.commit()
         await db.refresh(employee)
     return employee
-

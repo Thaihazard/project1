@@ -1,9 +1,12 @@
-"""FastAPI inference and metadata microservice wrapping the ML branch salary pipeline."""
+"""FastAPI inference, explainability, batch prediction, and retrain microservice."""
 from __future__ import annotations
 
+import csv
 import math
 import os
+import shutil
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -20,7 +23,9 @@ from preprocessing import (
     EDUCATION_ORDINAL,
     MODEL_FEATURES,
     NUMERIC_FEATURES,
+    validate_model_input_values,
 )
+from run_pipeline import SalaryModelTrainer
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 load_dotenv(PROJECT_ROOT / ".env")
@@ -47,9 +52,27 @@ FIELD_LABELS: Dict[str, str] = {
     "sim_industry": "Ngành nghề",
 }
 
+TRAINING_COLUMNS: List[str] = [*MODEL_FEATURES, "Salary"]
+
 
 def _resolve_model_path(raw_path: Optional[str] = None) -> Path:
     configured = raw_path or os.getenv("MODEL_PATH", "model_registry/best_salary_model.pkl")
+    path = Path(configured)
+    if not path.is_absolute():
+        path = PROJECT_ROOT / path
+    return path
+
+
+def _resolve_data_path(raw_path: Optional[str] = None) -> Path:
+    configured = raw_path or os.getenv("DATA_PATH", "archive/Salary_Data.csv")
+    path = Path(configured)
+    if not path.is_absolute():
+        path = PROJECT_ROOT / path
+    return path
+
+
+def _resolve_prediction_log_path() -> Path:
+    configured = os.getenv("PREDICTION_LOG_PATH", "output/predictions_ml_log.csv")
     path = Path(configured)
     if not path.is_absolute():
         path = PROJECT_ROOT / path
@@ -91,6 +114,9 @@ class PredictResponse(BaseModel):
     min_salary: int
     median_salary: int
     max_salary: int
+    annual_median_vnd: int = 0
+    raw_median_usd: float = 0.0
+    usd_to_vnd_rate: float = 26000.0
     change_percent: float
     currency: str
     salary_period: str
@@ -101,14 +127,62 @@ class PredictResponse(BaseModel):
     disclaimer: str
 
 
+class BatchPredictItem(BaseModel):
+    employee_id: str
+    payload: PredictRequest
+
+
+class BatchPredictRequest(BaseModel):
+    items: List[BatchPredictItem] = Field(min_length=1, max_length=1000)
+
+
+class BatchPredictResultItem(BaseModel):
+    employee_id: str
+    prediction: PredictResponse
+
+
+class BatchPredictErrorItem(BaseModel):
+    employee_id: str
+    detail: str
+
+
+class BatchPredictResponse(BaseModel):
+    results: List[BatchPredictResultItem]
+    errors: List[BatchPredictErrorItem]
+
+
+class FeatureImportanceItem(BaseModel):
+    rank: int
+    field: str
+    feature: str
+    importance: float
+    weight_percent: float
+
+
+class ModelReportResponse(BaseModel):
+    model_loaded: bool
+    model_type: Optional[str] = None
+    metrics: Dict[str, float] = Field(default_factory=dict)
+    training_rows: Optional[int] = None
+    usd_to_vnd_rate: float = 26000.0
+    train_salary_period: str = "year"
+    currency: str = "VND"
+    salary_period: str = "month"
+    importance_method: str = "unavailable"
+    feature_importances: List[FeatureImportanceItem] = Field(default_factory=list)
+    message: Optional[str] = None
+
+
 class MetadataResponse(BaseModel):
     model_loaded: bool
     model_path: str
     model_type: Optional[str] = None
     metrics: Dict[str, float] = Field(default_factory=dict)
     training_rows: Optional[int] = None
-    currency: str = ""
-    salary_period: str = ""
+    usd_to_vnd_rate: float = 26000.0
+    train_salary_period: str = "year"
+    currency: str = "VND"
+    salary_period: str = "month"
     features: List[str] = Field(default_factory=lambda: list(MODEL_FEATURES))
     numeric_features: List[str] = Field(default_factory=lambda: list(NUMERIC_FEATURES))
     categorical_features: List[str] = Field(default_factory=lambda: list(CATEGORICAL_FEATURES))
@@ -120,30 +194,94 @@ class MetadataResponse(BaseModel):
     message: Optional[str] = None
 
 
-class ModelManager:
-    """Thread-safe loader and inference/SHAP wrapper for the ML branch artifact."""
+class AppendTrainingDataRequest(BaseModel):
+    rows: List[Dict[str, Any]] = Field(min_length=1, max_length=2000)
+    trigger_retrain: bool = True
 
-    def __init__(self, model_path: Optional[Path] = None) -> None:
+
+class AppendTrainingDataResponse(BaseModel):
+    rows_submitted: int
+    rows_added: int
+    total_training_rows: int
+    retrain_started: bool
+    message: str
+
+
+class RetrainStatusResponse(BaseModel):
+    running: bool
+    last_started_at: Optional[str] = None
+    last_finished_at: Optional[str] = None
+    last_error: Optional[str] = None
+    last_metrics: Dict[str, float] = Field(default_factory=dict)
+
+
+class ModelManager:
+    """Thread-safe loader, inference/SHAP wrapper, CSV logger, and retrain coordinator."""
+
+    def __init__(self, model_path: Optional[Path] = None, data_path: Optional[Path] = None) -> None:
         self._lock = threading.RLock()
         self.model_path: Path = model_path or _resolve_model_path()
+        self.data_path: Path = data_path or _resolve_data_path()
         self.predictor: Optional[SalaryPredictor] = None
         self.explainer: Any = None
         self.explainer_kind: str = "unavailable"
         self.load_error: Optional[str] = None
         self.metadata_cache: Dict[str, Any] = {}
+        self.retrain_state: Dict[str, Any] = {
+            "running": False,
+            "last_started_at": None,
+            "last_finished_at": None,
+            "last_error": None,
+            "last_metrics": {},
+        }
         self.reload()
 
     @property
+    def usd_to_vnd_rate(self) -> float:
+        try:
+            rate = float(os.getenv("ML_USD_TO_VND_RATE", "26000"))
+            return rate if rate > 0 else 26000.0
+        except ValueError:
+            return 26000.0
+
+    @property
+    def train_salary_period(self) -> str:
+        raw = os.getenv("ML_TRAIN_SALARY_PERIOD", "year").strip().lower()
+        return "month" if raw == "month" else "year"
+
+    @property
     def currency(self) -> str:
-        return os.getenv("ML_SALARY_CURRENCY", "").strip()
+        return os.getenv("ML_SALARY_CURRENCY", "VND").strip() or "VND"
 
     @property
     def salary_period(self) -> str:
-        return os.getenv("ML_SALARY_PERIOD", "").strip()
+        return os.getenv("ML_SALARY_PERIOD", "month").strip() or "month"
 
     @property
     def is_loaded(self) -> bool:
         return self.predictor is not None
+
+    def _convert_raw_usd_to_display(self, raw_usd: float) -> tuple[float, int]:
+        """Convert raw USD prediction (from Salary_Data.csv) to display currency/period + annual VND."""
+        rate = self.usd_to_vnd_rate
+        train_period = self.train_salary_period
+        display_currency = self.currency.upper()
+        display_period = self.salary_period.lower()
+
+        annual_usd = raw_usd * 12.0 if train_period == "month" else raw_usd
+        annual_vnd = round(annual_usd * rate)
+
+        if display_currency == "VND":
+            if display_period == "year":
+                return float(annual_vnd), annual_vnd
+            return annual_usd * rate / 12.0, annual_vnd
+
+        # Non-VND display fallback (e.g. USD)
+        if train_period == "year" and display_period == "month":
+            return raw_usd / 12.0, annual_vnd
+        if train_period == "month" and display_period == "year":
+            return raw_usd * 12.0, annual_vnd
+        return raw_usd, annual_vnd
 
     def reload(self, model_path: Optional[Path] = None) -> MetadataResponse:
         with self._lock:
@@ -196,12 +334,17 @@ class ModelManager:
         if not known_titles:
             known_titles = list(categories.get("Job Title", []))
 
+        feature_names = preprocessor.get_feature_names_out()
+        importance_method, global_importance = self._resolve_global_importance(predictor, regressor, feature_names)
+
         self.metadata_cache = {
             "categories": categories,
             "job_titles": known_titles,
             "title_to_family": title_to_family,
             "title_to_seniority": title_to_seniority,
-            "feature_names": preprocessor.get_feature_names_out(),
+            "feature_names": feature_names,
+            "importance_method": importance_method,
+            "global_importance": global_importance,
         }
 
         class_name = regressor.__class__.__name__
@@ -219,12 +362,71 @@ class ModelManager:
             self.explainer = None
             self.explainer_kind = "unavailable"
 
+    @staticmethod
+    def _resolve_global_importance(
+        predictor: SalaryPredictor,
+        regressor: Any,
+        feature_names: Any,
+    ) -> tuple[str, List[FeatureImportanceItem]]:
+        stored = predictor.artifact.get("global_feature_importance")
+        if isinstance(stored, list) and stored:
+            method = str(predictor.artifact.get("importance_method", "Mean |SHAP| on holdout"))
+            items = [
+                FeatureImportanceItem(
+                    rank=int(item.get("rank", idx)),
+                    field=str(item["field"]),
+                    feature=FIELD_LABELS.get(str(item["field"]), str(item["field"])),
+                    importance=float(item["importance"]),
+                    weight_percent=float(item["weight_percent"]),
+                )
+                for idx, item in enumerate(stored, start=1)
+            ]
+            return method, items
+
+        # Fallback for legacy .pkl artifacts without precomputed SHAP summary
+        per_col = None
+        method = "unavailable"
+        if hasattr(regressor, "feature_importances_"):
+            per_col = np.asarray(regressor.feature_importances_, dtype=float).ravel()
+            method = "Model feature_importances_ (grouped)"
+        elif hasattr(regressor, "coef_"):
+            per_col = np.abs(np.asarray(regressor.coef_, dtype=float).ravel())
+            method = "Model |coef_| weights (grouped)"
+
+        if per_col is None or len(per_col) != len(feature_names):
+            return "unavailable", []
+
+        numeric_set = set(NUMERIC_FEATURES)
+        grouped: List[tuple[str, float]] = []
+        for field in MODEL_FEATURES:
+            if field in numeric_set:
+                matches = [i for i, n in enumerate(feature_names) if n == f"num__{field}"]
+            else:
+                matches = [i for i, n in enumerate(feature_names) if n.startswith(f"cat__{field}_")]
+            score = float(np.sum(per_col[matches])) if matches else 0.0
+            grouped.append((field, score))
+
+        total = sum(score for _, score in grouped) or 1.0
+        grouped.sort(key=lambda pair: pair[1], reverse=True)
+        return method, [
+            FeatureImportanceItem(
+                rank=idx,
+                field=field,
+                feature=FIELD_LABELS.get(field, field),
+                importance=round(score, 6),
+                weight_percent=round(score / total * 100.0, 2),
+            )
+            for idx, (field, score) in enumerate(grouped, start=1)
+        ]
+
     def get_metadata(self) -> MetadataResponse:
         with self._lock:
             if not self.is_loaded or self.predictor is None:
                 return MetadataResponse(
                     model_loaded=False,
                     model_path=str(self.model_path),
+                    usd_to_vnd_rate=self.usd_to_vnd_rate,
+                    train_salary_period=self.train_salary_period,
                     currency=self.currency,
                     salary_period=self.salary_period,
                     message=self.load_error,
@@ -238,6 +440,8 @@ class ModelManager:
                 model_type=str(artifact.get("model_type", "unknown")),
                 metrics=metrics,
                 training_rows=int(artifact.get("training_rows", 0)) or None,
+                usd_to_vnd_rate=self.usd_to_vnd_rate,
+                train_salary_period=self.train_salary_period,
                 currency=self.currency,
                 salary_period=self.salary_period,
                 job_titles=self.metadata_cache.get("job_titles", []),
@@ -245,6 +449,33 @@ class ModelManager:
                 title_to_seniority=self.metadata_cache.get("title_to_seniority", {}),
                 categories=self.metadata_cache.get("categories", {}),
                 message="Model loaded and ready for inference.",
+            )
+
+    def get_model_report(self) -> ModelReportResponse:
+        with self._lock:
+            if not self.is_loaded or self.predictor is None:
+                return ModelReportResponse(
+                    model_loaded=False,
+                    usd_to_vnd_rate=self.usd_to_vnd_rate,
+                    train_salary_period=self.train_salary_period,
+                    currency=self.currency,
+                    salary_period=self.salary_period,
+                    message=self.load_error,
+                )
+            artifact = self.predictor.artifact
+            metrics = {k: float(v) for k, v in artifact.get("metrics", {}).items()}
+            return ModelReportResponse(
+                model_loaded=True,
+                model_type=str(artifact.get("model_type", "unknown")),
+                metrics=metrics,
+                training_rows=int(artifact.get("training_rows", 0)) or None,
+                usd_to_vnd_rate=self.usd_to_vnd_rate,
+                train_salary_period=self.train_salary_period,
+                currency=self.currency,
+                salary_period=self.salary_period,
+                importance_method=self.metadata_cache.get("importance_method", "unavailable"),
+                feature_importances=self.metadata_cache.get("global_importance", []),
+                message="Global feature importance report ready.",
             )
 
     def _build_record(self, payload: PredictRequest) -> Dict[str, Any]:
@@ -267,17 +498,24 @@ class ModelManager:
         title_to_seniority = self.metadata_cache.get("title_to_seniority", {})
         categories = self.metadata_cache.get("categories", {})
 
-        job_family = payload.job_family.strip() if payload.job_family else title_to_family.get(title_clean)
-        if not job_family:
+        # Prefer model's learned title -> family/seniority mapping when known to satisfy schema consistency
+        if title_clean in title_to_family:
+            job_family = title_to_family[title_clean]
+        elif payload.job_family:
+            job_family = payload.job_family.strip()
+        else:
             fallback_families = categories.get("Job_Family", [])
             if fallback_families:
                 job_family = fallback_families[0]
             else:
                 raise ValueError("Job_Family is required when Job Title is not mapped in the model.")
 
-        seniority_level = payload.seniority_level
-        if seniority_level is None:
-            seniority_level = title_to_seniority.get(title_clean, 2)
+        if title_clean in title_to_seniority:
+            seniority_level = title_to_seniority[title_clean]
+        elif payload.seniority_level is not None:
+            seniority_level = payload.seniority_level
+        else:
+            seniority_level = 2
 
         return {
             "Age": payload.age,
@@ -357,6 +595,25 @@ class ModelManager:
         items.sort(key=lambda item: abs(item.impact), reverse=True)
         return method, items
 
+    def _log_prediction_csv(self, record: Dict[str, Any], raw_usd: float, display_salary: int) -> None:
+        """Append each new prediction to output/predictions_ml_log.csv for ML audit without mutating Salary_Data.csv."""
+        try:
+            log_path = _resolve_prediction_log_path()
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            file_exists = log_path.is_file() and log_path.stat().st_size > 0
+            fieldnames = [*MODEL_FEATURES, "Predicted_Salary_USD", "Predicted_Salary_Display", "Predicted_At"]
+            row = {col: record.get(col) for col in MODEL_FEATURES}
+            row["Predicted_Salary_USD"] = round(raw_usd, 2)
+            row["Predicted_Salary_Display"] = display_salary
+            row["Predicted_At"] = datetime.now(timezone.utc).isoformat()
+            with log_path.open("a", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=fieldnames)
+                if not file_exists:
+                    writer.writeheader()
+                writer.writerow(row)
+        except OSError:
+            pass
+
     def predict(self, payload: PredictRequest) -> PredictResponse:
         with self._lock:
             if not self.is_loaded or self.predictor is None:
@@ -368,7 +625,7 @@ class ModelManager:
 
             try:
                 record = self._build_record(payload)
-                median = float(self.predictor.predict_single(record))
+                raw_median_usd = max(0.0, float(self.predictor.predict_single(record)))
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -378,17 +635,24 @@ class ModelManager:
             except Exception:
                 method, contributions = "Prediction ready; SHAP calculation failed", []
 
-            median = max(0.0, median)
+            display_median, annual_vnd = self._convert_raw_usd_to_display(raw_median_usd)
+            display_median = max(0.0, display_median)
+
             artifact = self.predictor.artifact
             model_type = str(artifact.get("model_type", "ml_pipeline"))
             change_pct = 0.0
             if payload.current_salary and payload.current_salary > 0:
-                change_pct = round((median / payload.current_salary - 1.0) * 100.0, 2)
+                change_pct = round((display_median / payload.current_salary - 1.0) * 100.0, 2)
+
+            self._log_prediction_csv(record, raw_median_usd, round(display_median))
 
             return PredictResponse(
-                min_salary=round(median * 0.9),
-                median_salary=round(median),
-                max_salary=round(median * 1.1),
+                min_salary=round(display_median * 0.9),
+                median_salary=round(display_median),
+                max_salary=round(display_median * 1.1),
+                annual_median_vnd=annual_vnd,
+                raw_median_usd=round(raw_median_usd, 2),
+                usd_to_vnd_rate=self.usd_to_vnd_rate,
                 change_percent=change_pct,
                 currency=self.currency,
                 salary_period=self.salary_period,
@@ -397,17 +661,112 @@ class ModelManager:
                 contributions=contributions,
                 resolved_features=record,
                 disclaimer=(
-                    "Kết quả dự đoán từ mô hình 19 đặc trưng của nhánh ML chỉ mang tính tham khảo "
-                    "và cần con người phê duyệt trước mọi quyết định lương."
+                    f"Kết quả quy đổi từ mô hình USD/{'năm' if self.train_salary_period == 'year' else 'tháng'} "
+                    f"sang {self.currency}/{self.salary_period} (tỷ giá {int(self.usd_to_vnd_rate):,} ₫/USD). "
+                    "Chỉ mang tính tham khảo và cần con người phê duyệt."
                 ),
             )
+
+    def predict_batch(self, request: BatchPredictRequest) -> BatchPredictResponse:
+        results: List[BatchPredictResultItem] = []
+        errors: List[BatchPredictErrorItem] = []
+        for item in request.items:
+            try:
+                prediction = self.predict(item.payload)
+                results.append(BatchPredictResultItem(employee_id=item.employee_id, prediction=prediction))
+            except HTTPException as exc:
+                errors.append(BatchPredictErrorItem(employee_id=item.employee_id, detail=str(exc.detail)))
+            except Exception as exc:
+                errors.append(BatchPredictErrorItem(employee_id=item.employee_id, detail=str(exc)))
+        return BatchPredictResponse(results=results, errors=errors)
+
+    def append_training_data_and_retrain(self, request: AppendTrainingDataRequest) -> AppendTrainingDataResponse:
+        with self._lock:
+            new_df = pd.DataFrame(request.rows)
+            missing_cols = [c for c in TRAINING_COLUMNS if c not in new_df.columns]
+            if missing_cols:
+                raise HTTPException(status_code=422, detail=f"Missing required training columns: {missing_cols}")
+            new_df = new_df[TRAINING_COLUMNS].copy()
+            try:
+                validate_model_input_values(new_df[MODEL_FEATURES])
+                salary_num = pd.to_numeric(new_df["Salary"], errors="coerce")
+                if not np.isfinite(salary_num).all() or (salary_num <= 0).any():
+                    raise ValueError("Salary must contain finite positive numeric values.")
+                new_df["Salary"] = salary_num
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+            data_path = self.data_path
+            data_path.parent.mkdir(parents=True, exist_ok=True)
+            if data_path.is_file() and data_path.stat().st_size > 0:
+                existing_df = pd.read_csv(data_path)
+                backup_path = data_path.with_suffix(".csv.bak")
+                shutil.copy2(data_path, backup_path)
+                before_count = len(existing_df)
+                combined = pd.concat([existing_df, new_df], ignore_index=True).drop_duplicates()
+            else:
+                before_count = 0
+                combined = new_df.drop_duplicates()
+
+            combined.to_csv(data_path, index=False)
+            rows_added = max(0, len(combined) - before_count)
+
+            retrain_started = False
+            if request.trigger_retrain and not self.retrain_state["running"]:
+                self.retrain_state["running"] = True
+                self.retrain_state["last_started_at"] = datetime.now(timezone.utc).isoformat()
+                self.retrain_state["last_error"] = None
+                thread = threading.Thread(target=self._run_retrain_background, daemon=True)
+                thread.start()
+                retrain_started = True
+
+            return AppendTrainingDataResponse(
+                rows_submitted=len(new_df),
+                rows_added=rows_added,
+                total_training_rows=len(combined),
+                retrain_started=retrain_started,
+                message=(
+                    f"Đã cập nhật Salary_Data.csv (+{rows_added} dòng mới, tổng {len(combined)} dòng)."
+                    + (" Đã khởi chạy huấn luyện lại mô hình ở nền." if retrain_started else "")
+                ),
+            )
+
+    def _run_retrain_background(self) -> None:
+        try:
+            trainer = SalaryModelTrainer(
+                data_path=self.data_path,
+                model_output_path=self.model_path,
+                model_type=os.getenv("MODEL_TYPE", "auto"),
+                test_size=float(os.getenv("TEST_SIZE", "0.2")),
+                random_state=int(os.getenv("RANDOM_STATE", "42")),
+                rare_threshold=int(os.getenv("RARE_THRESHOLD", "20")),
+            )
+            metrics = trainer.train()
+            self.reload(self.model_path)
+            with self._lock:
+                self.retrain_state["last_metrics"] = {k: float(v) for k, v in metrics.items()}
+                self.retrain_state["last_error"] = None
+        except Exception as exc:
+            with self._lock:
+                self.retrain_state["last_error"] = str(exc)
+        finally:
+            with self._lock:
+                self.retrain_state["running"] = False
+                self.retrain_state["last_finished_at"] = datetime.now(timezone.utc).isoformat()
+
+    def get_retrain_status(self) -> RetrainStatusResponse:
+        with self._lock:
+            return RetrainStatusResponse(**self.retrain_state)
 
 
 model_manager = ModelManager()
 app = FastAPI(
     title="AI CompHub ML Inference Service",
-    version="2.0.0",
-    description="Dedicated ML microservice running the 19-feature salary pipeline from the ML branch.",
+    version="2.1.0",
+    description="Dedicated ML microservice running the 19-feature salary pipeline.",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
@@ -426,9 +785,29 @@ def metadata() -> MetadataResponse:
     return model_manager.get_metadata()
 
 
+@app.get("/model-report", response_model=ModelReportResponse)
+def model_report() -> ModelReportResponse:
+    return model_manager.get_model_report()
+
+
 @app.post("/predict", response_model=PredictResponse)
 def predict(payload: PredictRequest) -> PredictResponse:
     return model_manager.predict(payload)
+
+
+@app.post("/predict-batch", response_model=BatchPredictResponse)
+def predict_batch(payload: BatchPredictRequest) -> BatchPredictResponse:
+    return model_manager.predict_batch(payload)
+
+
+@app.post("/training-data/append-and-retrain", response_model=AppendTrainingDataResponse)
+def append_training_data_and_retrain(payload: AppendTrainingDataRequest) -> AppendTrainingDataResponse:
+    return model_manager.append_training_data_and_retrain(payload)
+
+
+@app.get("/retrain/status", response_model=RetrainStatusResponse)
+def retrain_status() -> RetrainStatusResponse:
+    return model_manager.get_retrain_status()
 
 
 @app.post("/reload", response_model=MetadataResponse)

@@ -18,6 +18,9 @@ export interface IPaySlip {
   employeeId: string;
   employeeName: string;
   department?: string;
+  title?: string;
+  level?: string;
+  employeeActive?: boolean;
   payPeriodId: string;
   payPeriodName?: string;
   baseSalary: number;
@@ -28,7 +31,13 @@ export interface IPaySlip {
   taxDeduction: number;
   insuranceDeduction: number;
   otherDeductions: number;
+  taxableIncome?: number;
   taxBreakdown?: ITaxDeduction[];
+  insuranceBreakdown?: ITaxDeduction[];
+  standardWorkingDays?: number | null;
+  actualWorkingDays?: number | null;
+  unpaidLeaveDays?: number;
+  overtimeHours?: number;
   netSalary: number;
   status: PayrollStatus;
   issueDate?: string;
@@ -43,4 +52,13 @@ export interface IPayrollSummary {
 
 export interface ICalculatePayrollRequest {
   payPeriodId: string;
+}
+
+export interface ISyncPayrollMLResult {
+  payPeriodId: string;
+  rowsSubmitted: number;
+  rowsAdded: number;
+  totalTrainingRows: number | null;
+  retrainStarted: boolean;
+  message: string;
 }

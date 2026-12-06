@@ -52,9 +52,33 @@ async def initialize_database() -> None:
             return
 
         employees = [
-            Employee(id="EMP-1001", full_name="Nguyen Van An", title="Senior Backend Engineer", department="Engineering", level="Senior", role="employee", manager_id="EMP-1003", base_salary=25_000_000, kpi_score=92, soft_skill_score=4.4),
-            Employee(id="EMP-1002", full_name="Tran Thi Binh", title="Mid Frontend Engineer", department="Engineering", level="Mid", role="employee", manager_id="EMP-1003", base_salary=20_000_000, kpi_score=74, soft_skill_score=3.8),
-            Employee(id="EMP-1003", full_name="Le Minh Khoa", title="Senior Data Engineer", department="Data Platform", level="Senior", role="manager", base_salary=27_000_000, kpi_score=89, soft_skill_score=4.5),
+            Employee(
+                id="EMP-1001", full_name="Nguyen Van An", title="Senior Software Engineer", department="Engineering",
+                level="Senior", role="employee", manager_id="EMP-1003", base_salary=25_000_000, kpi_score=92,
+                soft_skill_score=4.4, years_experience=4.5, certification_count=3, hire_date=date(2023, 1, 1),
+                dependents_count=1, age=29, gender="Male", education_level="Bachelor's", job_family="Engineering",
+                seniority_level=4, sim_avg_hours_per_week=42.0, sim_projects_completed=7, sim_years_at_company=3.5,
+                sim_num_job_changes=1, sim_employment_type="Full-time", sim_work_mode="Hybrid",
+                sim_absence_days_per_month=0.5, sim_location_cost_level=3, sim_company_size="51-500", sim_industry="Technology",
+            ),
+            Employee(
+                id="EMP-1002", full_name="Tran Thi Binh", title="Software Engineer", department="Engineering",
+                level="Mid", role="employee", manager_id="EMP-1003", base_salary=20_000_000, kpi_score=74,
+                soft_skill_score=3.8, years_experience=2.5, certification_count=1, hire_date=date(2025, 1, 1),
+                dependents_count=0, age=26, gender="Female", education_level="Bachelor's", job_family="Engineering",
+                seniority_level=2, sim_avg_hours_per_week=40.0, sim_projects_completed=4, sim_years_at_company=1.5,
+                sim_num_job_changes=1, sim_employment_type="Full-time", sim_work_mode="Onsite",
+                sim_absence_days_per_month=1.0, sim_location_cost_level=2, sim_company_size="51-500", sim_industry="Technology",
+            ),
+            Employee(
+                id="EMP-1003", full_name="Le Minh Khoa", title="Data Analyst", department="Data Platform",
+                level="Lead", role="manager", base_salary=27_000_000, kpi_score=89, soft_skill_score=4.5,
+                years_experience=6.0, certification_count=4, hire_date=date(2022, 6, 1), dependents_count=1,
+                age=32, gender="Male", education_level="Master's", job_family="Data", seniority_level=2,
+                sim_avg_hours_per_week=44.0, sim_projects_completed=10, sim_years_at_company=4.0,
+                sim_num_job_changes=2, sim_employment_type="Full-time", sim_work_mode="Hybrid",
+                sim_absence_days_per_month=0.2, sim_location_cost_level=3, sim_company_size="51-500", sim_industry="Technology",
+            ),
         ]
         period = PayPeriod(id="2026-Q3", name="Q3 2026", start_date=date(2026, 7, 1), end_date=date(2026, 9, 30), status="draft")
         db.add_all(employees)
@@ -91,7 +115,15 @@ async def lifespan(_: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title=settings.app_name, version="1.0.0", description="Versioned API gateway for AI CompHub.", lifespan=lifespan)
+app = FastAPI(
+    title=settings.app_name,
+    version="1.0.0",
+    description="Versioned API gateway for AI CompHub.",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    lifespan=lifespan,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

@@ -31,8 +31,10 @@ services:
       DATA_PATH: /app/archive/Salary_Data.csv
       MODEL_PATH: /app/model_registry/best_salary_model.pkl
       MODEL_TYPE: ${MODEL_TYPE:-auto}
-      ML_SALARY_CURRENCY: ${ML_SALARY_CURRENCY:-}
-      ML_SALARY_PERIOD: ${ML_SALARY_PERIOD:-}
+      ML_USD_TO_VND_RATE: ${ML_USD_TO_VND_RATE:-26000}
+      ML_TRAIN_SALARY_PERIOD: ${ML_TRAIN_SALARY_PERIOD:-year}
+      ML_SALARY_CURRENCY: ${ML_SALARY_CURRENCY:-VND}
+      ML_SALARY_PERIOD: ${ML_SALARY_PERIOD:-month}
     volumes:
       - ./ml_service/archive:/app/archive
       - ./ml_service/model_registry:/app/model_registry
@@ -45,11 +47,13 @@ services:
       dockerfile: Dockerfile
     container_name: comphub_backend
     environment:
-      APP_ENV: development
+      APP_ENV: ${APP_ENV:-production}
       DATABASE_URL: postgresql+asyncpg://comphub:comphub_password@postgres:5432/comphub
-      JWT_SECRET: ${JWT_SECRET:-homelab-linux-secret-key-change-me-32chars}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       REDIS_URL: redis://redis:6379/0
       ML_SERVICE_URL: http://ml_service:8002
+      ML_USD_TO_VND_RATE: ${ML_USD_TO_VND_RATE:-26000}
+      ML_TRAIN_SALARY_PERIOD: ${ML_TRAIN_SALARY_PERIOD:-year}
       CORS_ORIGINS: '["https://${DOMAIN}", "http://localhost:3000", "http://127.0.0.1:3000"]'
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID}
       FIREBASE_SERVICE_ACCOUNT_PATH: /app/firebase-key.json
@@ -73,7 +77,7 @@ services:
     command: ["celery", "-A", "app.core.celery_app.celery_app", "worker", "--loglevel=info"]
     environment:
       DATABASE_URL: postgresql+asyncpg://comphub:comphub_password@postgres:5432/comphub
-      JWT_SECRET: ${JWT_SECRET:-homelab-linux-secret-key-change-me-32chars}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       REDIS_URL: redis://redis:6379/0
       ML_SERVICE_URL: http://ml_service:8002
     depends_on:

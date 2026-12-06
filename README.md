@@ -37,7 +37,7 @@ Frontend (React/Vite) ──► Backend API (FastAPI :8000) ──► ML Service
 
 ### Access URLs
 - **Web Dashboard (Frontend)**: `http://localhost:3000`
-- **Backend API & Swagger Docs**: `http://localhost:3000/docs`
+- **Backend Health Check**: `http://localhost:3000/api/v1/health` *(Swagger/OpenAPI docs are disabled)*
 
 ---
 

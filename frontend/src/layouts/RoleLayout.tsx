@@ -1,7 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { BrainCircuit, LogOut } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { API_DOCS_URL } from '@/config/env.config';
 import { useAuthStore } from '@/store/useAuthStore';
 
 type Role = 'employee' | 'manager' | 'hr';
@@ -63,7 +62,6 @@ export default function RoleLayout() {
             <span><b className="block text-sm">AI CompHub</b><small className="text-slate-500">Compensation intelligence</small></span>
           </Link>
           <div className="flex flex-wrap items-center gap-2">
-            <a href={API_DOCS_URL} target="_blank" rel="noreferrer" className="rounded-lg border px-3 py-2 text-xs font-semibold text-slate-600 hover:border-indigo-300 hover:text-indigo-700">Backend API / Docs</a>
             <span className="rounded-full bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-900">{user.name} · {roleLabels[role]}</span>
             <button type="button" onClick={signOut} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-slate-50"><LogOut size={15} /> Thoát</button>
           </div>

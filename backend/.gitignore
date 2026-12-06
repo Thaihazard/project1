@@ -1,4 +1,5 @@
 .env
+firebase-key.json
 data/*.db
 data/*.db-*
 __pycache__/

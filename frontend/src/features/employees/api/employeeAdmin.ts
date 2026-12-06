@@ -1,4 +1,5 @@
 import api from '@/lib/axios';
+export { inferLevelFromExperience } from '../utils/level';
 
 export interface ManagedEmployee {
   id: string;
@@ -14,6 +15,24 @@ export interface ManagedEmployee {
   softSkillScore?: number | null;
   yearsExperience?: number | null;
   certificationCount?: number | null;
+  hireDate?: string | null;
+  terminationDate?: string | null;
+  dependentsCount: number;
+  age?: number | null;
+  gender?: string | null;
+  educationLevel?: string | null;
+  jobFamily?: string | null;
+  seniorityLevel?: number | null;
+  simAvgHoursPerWeek?: number | null;
+  simProjectsCompleted?: number | null;
+  simYearsAtCompany?: number | null;
+  simNumJobChanges?: number | null;
+  simEmploymentType?: string | null;
+  simWorkMode?: string | null;
+  simAbsenceDaysPerMonth?: number | null;
+  simLocationCostLevel?: number | null;
+  simCompanySize?: string | null;
+  simIndustry?: string | null;
 }
 
 export interface NewEmployee {
@@ -21,23 +40,54 @@ export interface NewEmployee {
   email: string;
   title: string;
   department: string;
-  level: string;
+  level?: string | null;
   role: 'employee' | 'manager';
   baseSalary: number;
   kpiScore: number;
   softSkillScore: number;
   yearsExperience?: number | null;
   certificationCount?: number | null;
+  hireDate?: string | null;
+  dependentsCount: number;
+  age?: number | null;
+  gender?: string | null;
+  educationLevel?: string | null;
+  jobFamily?: string | null;
+  seniorityLevel?: number | null;
+  simAvgHoursPerWeek?: number | null;
+  simProjectsCompleted?: number | null;
+  simYearsAtCompany?: number | null;
+  simNumJobChanges?: number | null;
+  simEmploymentType?: string | null;
+  simWorkMode?: string | null;
+  simAbsenceDaysPerMonth?: number | null;
+  simLocationCostLevel?: number | null;
+  simCompanySize?: string | null;
+  simIndustry?: string | null;
   initialPassword?: string | null;
 }
+
+export type UpdateEmployeePayload = Partial<Omit<NewEmployee, 'initialPassword'>> & {
+  terminationDate?: string | null;
+};
 
 export async function getManagedEmployees() {
   const { data } = await api.get<ManagedEmployee[]>('/employees');
   return data;
 }
 
+export async function getMyEmployeeProfile() {
+  const { data } = await api.get<ManagedEmployee>('/employees/me');
+  return data;
+}
+
 export async function createEmployee(input: NewEmployee) {
   const { data } = await api.post<ManagedEmployee>('/employees', input);
+  return data;
+}
+
+export async function updateEmployee(id: string, input: UpdateEmployeePayload) {
+  const { data } = await api.patch<ManagedEmployee>(`/employees/${encodeURIComponent(id)}`, input);
   return data;
 }
 
@@ -48,8 +98,9 @@ export async function updateEmployeeSalary(input: { id: string; baseSalary: numb
   return data;
 }
 
-export async function deactivateEmployee(id: string) {
-  const { data } = await api.delete<ManagedEmployee>(`/employees/${encodeURIComponent(id)}`);
+export async function deactivateEmployee(id: string, terminationDate?: string) {
+  const params = terminationDate ? { termination_date: terminationDate } : undefined;
+  const { data } = await api.delete<ManagedEmployee>(`/employees/${encodeURIComponent(id)}`, { params });
   return data;
 }
 

@@ -5,13 +5,22 @@ from app.models.employee import Employee
 from app.models.payroll import PayPeriod, PaySlip
 
 
-async def list_pay_slips(db: AsyncSession, pay_period_id: str | None = None, manager_id: str | None = None) -> list[tuple[PaySlip, Employee, PayPeriod]]:
+async def list_pay_periods(db: AsyncSession) -> list[PayPeriod]:
+    statement = select(PayPeriod).order_by(PayPeriod.start_date.desc())
+    return list((await db.scalars(statement)).all())
+
+
+async def list_pay_slips(
+    db: AsyncSession,
+    pay_period_id: str | None = None,
+    manager_id: str | None = None,
+) -> list[tuple[PaySlip, Employee, PayPeriod]]:
     statement = select(PaySlip, Employee, PayPeriod).join(Employee).join(PayPeriod)
     if pay_period_id:
         statement = statement.where(PaySlip.pay_period_id == pay_period_id)
     if manager_id:
         statement = statement.where(Employee.manager_id == manager_id)
-    statement = statement.order_by(Employee.full_name)
+    statement = statement.order_by(PayPeriod.start_date.desc(), Employee.full_name)
     return list((await db.execute(statement)).all())
 
 

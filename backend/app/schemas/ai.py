@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 
 from pydantic import Field
@@ -26,6 +27,7 @@ class AIPredictInput(APIModel):
     sim_company_size: str = Field(min_length=1, max_length=80)
     sim_industry: str = Field(min_length=1, max_length=120)
     current_salary: float | None = Field(default=None, gt=0)
+    employee_id: str | None = Field(default=None, max_length=40)
 
 
 class FeatureContribution(APIModel):
@@ -40,9 +42,12 @@ class AIPredictOutput(APIModel):
     min_salary: int
     median_salary: int
     max_salary: int
+    annual_median_vnd: int = 0
+    raw_median_usd: float = 0.0
+    usd_to_vnd_rate: float = 26000.0
     change_percent: float
-    currency: str = ""
-    salary_period: str = ""
+    currency: str = "VND"
+    salary_period: str = "month"
     model_version: str
     explanation_method: str
     contributions: list[FeatureContribution]
@@ -56,8 +61,10 @@ class AIMetadataOutput(APIModel):
     model_type: str | None = None
     metrics: dict[str, float] = Field(default_factory=dict)
     training_rows: int | None = None
-    currency: str = ""
-    salary_period: str = ""
+    usd_to_vnd_rate: float = 26000.0
+    train_salary_period: str = "year"
+    currency: str = "VND"
+    salary_period: str = "month"
     job_titles: list[str] = Field(default_factory=list)
     title_to_family: dict[str, str] = Field(default_factory=dict)
     title_to_seniority: dict[str, int] = Field(default_factory=dict)
@@ -66,7 +73,72 @@ class AIMetadataOutput(APIModel):
     message: str | None = None
 
 
-class BudgetSimulationInput(APIModel):
-    kpi_weight: float = Field(ge=0, le=100)
-    tenure_weight: float = Field(ge=0, le=100)
-    current_budget: int = Field(gt=0)
+class FeatureImportanceOut(APIModel):
+    rank: int
+    field: str
+    feature: str
+    importance: float
+    weight_percent: float
+
+
+class AIModelReportOut(APIModel):
+    service_available: bool
+    model_loaded: bool
+    model_type: str | None = None
+    metrics: dict[str, float] = Field(default_factory=dict)
+    training_rows: int | None = None
+    usd_to_vnd_rate: float = 26000.0
+    train_salary_period: str = "year"
+    currency: str = "VND"
+    salary_period: str = "month"
+    importance_method: str = "unavailable"
+    feature_importances: list[FeatureImportanceOut] = Field(default_factory=list)
+    message: str | None = None
+
+
+class EmployeeVarianceOut(APIModel):
+    prediction_id: str
+    employee_id: str
+    employee_name: str
+    department: str
+    title: str
+    level: str
+    current_salary: int
+    predicted_min: int
+    predicted_median: int
+    predicted_max: int
+    change_amount: int
+    change_percent: float
+    flag: str
+    top_factors: list[FeatureContribution] = Field(default_factory=list)
+    model_version: str
+    predicted_at: datetime
+
+
+class HRInsightsOut(APIModel):
+    total_active_employees: int
+    predicted_employees: int
+    current_monthly_payroll: int
+    projected_monthly_payroll: int
+    payroll_delta: int
+    underpaid_count: int
+    in_range_count: int
+    overpaid_count: int
+    top_changes: list[EmployeeVarianceOut] = Field(default_factory=list)
+    last_run_at: datetime | None = None
+
+
+class CompanyPredictResultOut(APIModel):
+    predicted_count: int
+    failed_count: int
+    errors: list[dict[str, str]] = Field(default_factory=list)
+    insights: HRInsightsOut
+
+
+class RetrainStatusOut(APIModel):
+    service_available: bool = True
+    running: bool = False
+    last_started_at: str | None = None
+    last_finished_at: str | None = None
+    last_error: str | None = None
+    last_metrics: dict[str, float] = Field(default_factory=dict)

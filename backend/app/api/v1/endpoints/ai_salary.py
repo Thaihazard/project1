@@ -1,21 +1,210 @@
+import csv
+import io
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_roles
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.ai_prediction import AIPrediction
+from app.models.employee import Employee
 from app.models.user import User
-from app.schemas.ai import AIMetadataOutput, AIPredictInput, AIPredictOutput, BudgetSimulationInput
+from app.schemas.ai import (
+    AIMetadataOutput,
+    AIModelReportOut,
+    AIPredictInput,
+    AIPredictOutput,
+    CompanyPredictResultOut,
+    EmployeeVarianceOut,
+    FeatureContribution,
+    HRInsightsOut,
+    RetrainStatusOut,
+)
 from app.services.ai_engine import salary_prediction_service
+from app.services.employee_level import employee_to_ml_predict_body
 
 router = APIRouter(prefix="/ai-salary", tags=["ai-salary"])
+
+ML_FEATURE_COLUMNS = [
+    "Age",
+    "Gender",
+    "Education Level",
+    "Job Title",
+    "Years of Experience",
+    "Education_Ordinal",
+    "Career_Start_Age",
+    "Seniority_Level",
+    "Job_Family",
+    "sim_avg_hours_per_week",
+    "sim_projects_completed",
+    "sim_years_at_company",
+    "sim_num_job_changes",
+    "sim_employment_type",
+    "sim_work_mode",
+    "sim_absence_days_per_month",
+    "sim_location_cost_level",
+    "sim_company_size",
+    "sim_industry",
+]
+
+
+def _classify_variance(change_percent: float) -> str:
+    if change_percent >= 10.0:
+        return "Underpaid"
+    if change_percent <= -10.0:
+        return "Overpaid"
+    return "Trong dải"
+
+
+async def _build_hr_insights(db: AsyncSession) -> HRInsightsOut:
+    active_employees = list(
+        await db.scalars(select(Employee).where(Employee.is_active.is_(True)).order_by(Employee.full_name))
+    )
+    emp_map = {emp.id: emp for emp in active_employees}
+    current_payroll = sum(int(emp.base_salary or 0) for emp in active_employees)
+
+    if not active_employees:
+        return HRInsightsOut(
+            total_active_employees=0,
+            predicted_employees=0,
+            current_monthly_payroll=0,
+            projected_monthly_payroll=0,
+            payroll_delta=0,
+            underpaid_count=0,
+            in_range_count=0,
+            overpaid_count=0,
+            top_changes=[],
+            last_run_at=None,
+        )
+
+    all_preds = list(
+        await db.scalars(
+            select(AIPrediction)
+            .where(AIPrediction.employee_id.in_(list(emp_map.keys())))
+            .order_by(desc(AIPrediction.created_at))
+        )
+    )
+    latest_by_emp: dict[str, AIPrediction] = {}
+    for pred in all_preds:
+        if pred.employee_id and pred.employee_id not in latest_by_emp:
+            latest_by_emp[pred.employee_id] = pred
+
+    variances: list[EmployeeVarianceOut] = []
+    underpaid = 0
+    in_range = 0
+    overpaid = 0
+    projected_payroll = 0
+    last_run = None
+
+    for emp in active_employees:
+        pred = latest_by_emp.get(emp.id)
+        if pred is None:
+            projected_payroll += int(emp.base_salary or 0)
+            continue
+
+        if last_run is None or pred.created_at > last_run:
+            last_run = pred.created_at
+
+        current = int(emp.base_salary or 0)
+        predicted = int(pred.predicted_median)
+        projected_payroll += predicted
+        delta_amount = predicted - current
+        delta_pct = round(((predicted / current) - 1.0) * 100.0, 2) if current > 0 else float(pred.change_percent)
+        flag = _classify_variance(delta_pct)
+        if flag == "Underpaid":
+            underpaid += 1
+        elif flag == "Overpaid":
+            overpaid += 1
+        else:
+            in_range += 1
+
+        top_factors: list[FeatureContribution] = []
+        for raw_item in (pred.explanation_json or [])[:3]:
+            try:
+                top_factors.append(FeatureContribution(**raw_item))
+            except Exception:
+                continue
+
+        variances.append(
+            EmployeeVarianceOut(
+                prediction_id=pred.id,
+                employee_id=emp.id,
+                employee_name=emp.full_name,
+                department=emp.department,
+                title=emp.title,
+                level=emp.level,
+                current_salary=current,
+                predicted_min=int(pred.predicted_min),
+                predicted_median=predicted,
+                predicted_max=int(pred.predicted_max),
+                change_amount=delta_amount,
+                change_percent=delta_pct,
+                flag=flag,
+                top_factors=top_factors,
+                model_version=pred.model_version,
+                predicted_at=pred.created_at,
+            )
+        )
+
+    variances.sort(key=lambda item: abs(item.change_percent), reverse=True)
+    return HRInsightsOut(
+        total_active_employees=len(active_employees),
+        predicted_employees=len(latest_by_emp),
+        current_monthly_payroll=current_payroll,
+        projected_monthly_payroll=projected_payroll,
+        payroll_delta=projected_payroll - current_payroll,
+        underpaid_count=underpaid,
+        in_range_count=in_range,
+        overpaid_count=overpaid,
+        top_changes=variances,
+        last_run_at=last_run,
+    )
 
 
 @router.get("/metadata", response_model=AIMetadataOutput)
 async def get_ai_metadata(_: User = Depends(get_current_user)) -> AIMetadataOutput:
     return await salary_prediction_service.get_metadata()
+
+
+@router.get("/model-report", response_model=AIModelReportOut)
+async def get_ai_model_report(_: User = Depends(require_roles("hr"))) -> AIModelReportOut:
+    return await salary_prediction_service.get_model_report()
+
+
+@router.get("/retrain-status", response_model=RetrainStatusOut)
+async def get_ai_retrain_status(_: User = Depends(require_roles("hr"))) -> RetrainStatusOut:
+    return await salary_prediction_service.get_retrain_status()
+
+
+@router.get("/model-report/export")
+async def export_ai_model_report(_: User = Depends(require_roles("hr"))) -> Response:
+    report = await salary_prediction_service.get_model_report()
+    if not report.model_loaded:
+        raise HTTPException(status_code=503, detail=report.message or "Mô hình ML chưa được nạp")
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["Model Type", report.model_type or ""])
+    writer.writerow(["Training Rows", report.training_rows or 0])
+    writer.writerow(["MAE (USD)", report.metrics.get("MAE", "")])
+    writer.writerow(["RMSE (USD)", report.metrics.get("RMSE", "")])
+    writer.writerow(["R2", report.metrics.get("R2", "")])
+    writer.writerow(["Exchange Rate (VND/USD)", report.usd_to_vnd_rate])
+    writer.writerow(["Importance Method", report.importance_method])
+    writer.writerow([])
+    writer.writerow(["Rank", "Feature Field", "Feature Label", "Importance Score", "Weight (%)"])
+    for item in report.feature_importances:
+        writer.writerow([item.rank, item.field, item.feature, item.importance, item.weight_percent])
+
+    csv_bytes = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="ai-model-weights-report.csv"'},
+    )
 
 
 @router.post("/reload", response_model=AIMetadataOutput)
@@ -42,30 +231,173 @@ async def simulate_salary(
 
 
 async def _predict_and_record(payload: AIPredictInput, user: User, db: AsyncSession) -> AIPredictOutput:
+    target_employee_id = payload.employee_id if (user.role == "hr" and payload.employee_id) else user.employee_id
     result = await salary_prediction_service.predict(payload)
-    db.add(AIPrediction(
-        id=f"AIP-{uuid4().hex[:20].upper()}",
-        employee_id=user.employee_id,
-        created_by=user.id,
-        input_features=result.resolved_features or payload.model_dump(mode="json"),
-        predicted_min=result.min_salary,
-        predicted_median=result.median_salary,
-        predicted_max=result.max_salary,
-        change_percent=result.change_percent,
-        model_version=result.model_version,
-        explanation_method=result.explanation_method,
-        explanation_json=[item.model_dump(mode="json") for item in result.contributions],
-    ))
+    db.add(
+        AIPrediction(
+            id=f"AIP-{uuid4().hex[:20].upper()}",
+            employee_id=target_employee_id,
+            created_by=user.id,
+            input_features=result.resolved_features or payload.model_dump(mode="json", exclude={"employee_id"}),
+            predicted_min=result.min_salary,
+            predicted_median=result.median_salary,
+            predicted_max=result.max_salary,
+            change_percent=result.change_percent,
+            model_version=result.model_version,
+            explanation_method=result.explanation_method,
+            explanation_json=[item.model_dump(mode="json") for item in result.contributions],
+        )
+    )
     await db.commit()
     return result
 
 
-@router.post("/budget-simulation")
-async def simulate_budget(payload: BudgetSimulationInput, _: User = Depends(require_roles("hr"))) -> dict[str, float | str]:
-    if payload.kpi_weight + payload.tenure_weight > 100:
-        raise HTTPException(422, "KPI and tenure weights cannot exceed 100% combined")
-    delta = (payload.kpi_weight - 40) * 0.0015 - (payload.tenure_weight - 25) * 0.0005
-    projected = round(payload.current_budget * (1 + delta))
-    return {"currentBudget": payload.current_budget, "projectedBudget": projected,
-            "changeAmount": round(projected - payload.current_budget, 2), "modelVersion": "baseline-demo-v1",
-            "disclaimer": "Illustrative simulation; it does not approve or apply compensation changes."}
+@router.get("/hr-insights", response_model=HRInsightsOut)
+async def get_hr_insights(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_roles("hr")),
+) -> HRInsightsOut:
+    return await _build_hr_insights(db)
+
+
+@router.post("/predict-company", response_model=CompanyPredictResultOut)
+async def predict_company_salaries(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("hr")),
+) -> CompanyPredictResultOut:
+    employees = list(
+        await db.scalars(select(Employee).where(Employee.is_active.is_(True)).order_by(Employee.full_name))
+    )
+    if not employees:
+        raise HTTPException(status_code=404, detail="Không có nhân viên đang làm việc để chạy dự đoán")
+
+    items = [
+        {"employee_id": emp.id, "payload": employee_to_ml_predict_body(emp)}
+        for emp in employees
+    ]
+    batch_response = await salary_prediction_service.predict_batch(items)
+    raw_results = batch_response.get("results", [])
+    raw_errors = batch_response.get("errors", [])
+
+    for entry in raw_results:
+        emp_id = entry["employee_id"]
+        pred = AIPredictOutput(**entry["prediction"])
+        db.add(
+            AIPrediction(
+                id=f"AIP-{uuid4().hex[:20].upper()}",
+                employee_id=emp_id,
+                created_by=user.id,
+                input_features=pred.resolved_features,
+                predicted_min=pred.min_salary,
+                predicted_median=pred.median_salary,
+                predicted_max=pred.max_salary,
+                change_percent=pred.change_percent,
+                model_version=pred.model_version,
+                explanation_method=pred.explanation_method,
+                explanation_json=[item.model_dump(mode="json") for item in pred.contributions],
+            )
+        )
+    await db.commit()
+    insights = await _build_hr_insights(db)
+    return CompanyPredictResultOut(
+        predicted_count=len(raw_results),
+        failed_count=len(raw_errors),
+        errors=[{"employeeId": str(e.get("employee_id", "")), "detail": str(e.get("detail", ""))} for e in raw_errors],
+        insights=insights,
+    )
+
+
+@router.get("/predictions/export")
+async def export_employee_predictions_csv(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_roles("hr")),
+) -> Response:
+    """Export detailed per-employee salary predictions sorted by largest variance."""
+    insights = await _build_hr_insights(db)
+    if not insights.top_changes:
+        raise HTTPException(status_code=404, detail="Chưa có kết quả dự đoán cho nhân viên nào. Hãy bấm chạy dự đoán toàn công ty trước.")
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "Mã NV",
+        "Họ và tên",
+        "Phòng ban",
+        "Chức danh",
+        "Cấp bậc",
+        "Lương hiện tại (VNĐ/tháng)",
+        "AI tối thiểu (VNĐ/tháng)",
+        "AI trung vị (VNĐ/tháng)",
+        "AI tối đa (VNĐ/tháng)",
+        "Chênh lệch (VNĐ)",
+        "Chênh lệch (%)",
+        "Phân loại",
+        "Top yếu tố ảnh hưởng (SHAP)",
+        "Phiên bản mô hình",
+        "Thời điểm dự đoán",
+    ])
+    for item in insights.top_changes:
+        factors = " | ".join(
+            f"{f.feature}: {'+' if f.percent_impact >= 0 else ''}{f.percent_impact:.1f}%"
+            for f in item.top_factors
+        )
+        writer.writerow([
+            item.employee_id,
+            item.employee_name,
+            item.department,
+            item.title,
+            item.level,
+            item.current_salary,
+            item.predicted_min,
+            item.predicted_median,
+            item.predicted_max,
+            item.change_amount,
+            item.change_percent,
+            item.flag,
+            factors,
+            item.model_version,
+            item.predicted_at.isoformat(),
+        ])
+
+    csv_bytes = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="employee-ai-predictions.csv"'},
+    )
+
+
+@router.get("/predictions/export-ml-csv")
+async def export_predictions_ml_csv(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_roles("hr")),
+) -> Response:
+    """Export recent AI predictions in 19-feature ML CSV format for audit/review."""
+    preds = list(
+        await db.scalars(select(AIPrediction).order_by(desc(AIPrediction.created_at)).limit(500))
+    )
+    if not preds:
+        raise HTTPException(status_code=404, detail="Chưa có bản ghi dự đoán nào để xuất CSV ML.")
+
+    rate = max(1.0, float(settings.ml_usd_to_vnd_rate))
+    is_yearly = settings.ml_train_salary_period.strip().lower() != "month"
+    fieldnames = [*ML_FEATURE_COLUMNS, "Predicted_Salary_USD", "Predicted_Salary_VND", "Employee_ID", "Predicted_At"]
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    for pred in preds:
+        features = pred.input_features or {}
+        row = {col: features.get(col, "") for col in ML_FEATURE_COLUMNS}
+        pred_usd = round((pred.predicted_median * 12.0 / rate) if is_yearly else (pred.predicted_median / rate), 2)
+        row["Predicted_Salary_USD"] = pred_usd
+        row["Predicted_Salary_VND"] = pred.predicted_median
+        row["Employee_ID"] = pred.employee_id or ""
+        row["Predicted_At"] = pred.created_at.isoformat()
+        writer.writerow(row)
+
+    csv_bytes = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="ai-predictions-ml-log.csv"'},
+    )

@@ -6,13 +6,19 @@ import os
 import sys
 import numpy as np
 import pandas as pd
+import shap
 from pathlib import Path
 from dotenv import load_dotenv
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from benchmark_salary_models import MODEL_NAMES, ModelBenchmarker, make_regressor
-from preprocessing import MODEL_FEATURES, SalaryPipelineFactory, validate_model_input_values
+from preprocessing import (
+    MODEL_FEATURES,
+    NUMERIC_FEATURES,
+    SalaryPipelineFactory,
+    validate_model_input_values,
+)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -123,6 +129,9 @@ class SalaryModelTrainer:
         for metric, value in metrics.items():
             print(f"  {metric}: {value:.4f}")
 
+        # Compute global feature importance grouped back to the 19 source fields
+        importance_method, global_importance = self._compute_global_importance(evaluation_pipeline, X_test)
+
         # Keep holdout metrics tied to the evaluation model, then refit the deployable
         # artifact on every complete labeled row.
         pipeline = SalaryPipelineFactory.create_pipeline(
@@ -146,10 +155,72 @@ class SalaryModelTrainer:
             "evaluation_test_size": self.test_size,
             "evaluation_random_state": self.random_state,
             "evaluation_data_sha256": hashlib.sha256(self.data_path.read_bytes()).hexdigest(),
+            "importance_method": importance_method,
+            "global_feature_importance": global_importance,
         }
         joblib.dump(artifact, self.model_output_path)
         print(f"Model artifact saved to {self.model_output_path}")
         return metrics
+
+    @staticmethod
+    def _compute_global_importance(evaluation_pipeline, X_eval: pd.DataFrame) -> tuple[str, list[dict]]:
+        """Group holdout mean |SHAP| or model weights back to the 19 MODEL_FEATURES."""
+        try:
+            X_sample = X_eval.iloc[: min(len(X_eval), 500)].copy()
+            X_clean = evaluation_pipeline.named_steps["schema"].transform(X_sample)
+            X_clean = evaluation_pipeline.named_steps["cleaner"].transform(X_clean)
+            inner = evaluation_pipeline.named_steps["model"].regressor_
+            preprocessor = inner.named_steps["preprocessor"]
+            regressor = inner.named_steps["regressor"]
+            X_trans = preprocessor.transform(X_clean)
+            if hasattr(X_trans, "toarray"):
+                X_trans = X_trans.toarray()
+            X_trans = np.asarray(X_trans, dtype=float)
+            feature_names = preprocessor.get_feature_names_out()
+
+            class_name = regressor.__class__.__name__
+            if any(tok in class_name for tok in ("Forest", "Tree", "XGB", "Cat")):
+                explainer = shap.TreeExplainer(regressor)
+                raw_shap = np.asarray(explainer.shap_values(X_trans), dtype=float)
+                if raw_shap.ndim == 3:
+                    raw_shap = raw_shap[:, :, 0]
+                per_col = np.mean(np.abs(raw_shap), axis=0)
+                method = "Mean |SHAP| on holdout (log1p(Salary))"
+            elif hasattr(regressor, "coef_"):
+                coef = np.abs(np.asarray(regressor.coef_, dtype=float).ravel())
+                std = np.std(X_trans, axis=0)
+                per_col = coef * np.where(std > 0, std, 1.0)
+                method = "Standardized |coefficient| on holdout"
+            elif hasattr(regressor, "feature_importances_"):
+                per_col = np.asarray(regressor.feature_importances_, dtype=float).ravel()
+                method = "Model feature_importances_"
+            else:
+                return "unavailable", []
+
+            numeric_set = set(NUMERIC_FEATURES)
+            grouped: list[tuple[str, float]] = []
+            for field in MODEL_FEATURES:
+                if field in numeric_set:
+                    matches = [i for i, n in enumerate(feature_names) if n == f"num__{field}"]
+                else:
+                    matches = [i for i, n in enumerate(feature_names) if n.startswith(f"cat__{field}_")]
+                score = float(np.sum(per_col[matches])) if matches else 0.0
+                grouped.append((field, score))
+
+            total = sum(score for _, score in grouped) or 1.0
+            grouped.sort(key=lambda pair: pair[1], reverse=True)
+            items = [
+                {
+                    "rank": idx,
+                    "field": field,
+                    "importance": round(score, 6),
+                    "weight_percent": round(score / total * 100.0, 2),
+                }
+                for idx, (field, score) in enumerate(grouped, start=1)
+            ]
+            return method, items
+        except Exception:
+            return "unavailable", []
 
 
 def main():

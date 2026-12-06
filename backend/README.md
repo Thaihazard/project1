@@ -1,6 +1,6 @@
 # AI CompHub API
 
-FastAPI backend with versioned endpoints, async SQLAlchemy persistence, JWT/RBAC, payroll APIs, and a replaceable salary prediction service. Swagger UI is available at `/docs`.
+FastAPI backend with versioned endpoints, async SQLAlchemy persistence, JWT/RBAC, payroll workflows, and a replaceable salary prediction service. Swagger/OpenAPI UI is disabled.
 
 ## Run locally
 
@@ -37,8 +37,6 @@ Demo logins: `hr` / `AdminDemo123!`, `manager` / `ManagerDemo123!`, `employee` /
 ## Docker deployment
 
 Run `docker compose up -d --build` from the repository root (see `docker-compose.example.yml`) to start the full stack: PostgreSQL, Redis, `ml_service`, Celery worker, FastAPI backend, and React/Vite frontend.
-
-Alternatively, `docker compose -f backend/docker-compose.yml up --build` starts PostgreSQL, Redis, `ml_service`, API, and Celery worker.
 
 When starting a fresh database, migrations apply automatically on startup (`alembic upgrade head`). Salary prediction requests (`GET /api/v1/ai-salary/metadata`, `POST /api/v1/ai-salary/predict`, `POST /api/v1/ai-salary/reload`) are forwarded via HTTP to `ml_service` (`ML_SERVICE_URL`). Follow `ml_service/README.md` to train `best_salary_model.pkl` once `Salary_Data.csv` is available.
 # Firebase Authentication with Google

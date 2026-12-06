@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     demo_employee_password: str = "EmployeeDemo123!"
     ml_service_url: str = "http://localhost:8002"
     ml_service_timeout: float = 15.0
+    ml_retrain_timeout: float = 30.0
+    ml_usd_to_vnd_rate: float = 26_000.0
+    ml_train_salary_period: str = "year"
 
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", env_file_encoding="utf-8", extra="ignore", protected_namespaces=())
 

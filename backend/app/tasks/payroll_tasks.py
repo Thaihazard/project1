@@ -4,18 +4,25 @@ from sqlalchemy import select
 
 from app.core.celery_app import celery_app
 from app.core.database import SessionLocal
+from app.models.employee import Employee
 from app.models.payroll import PaySlip
 from app.services.payroll_calculator import recalculate_slip
 
 
 async def _recalculate_period(pay_period_id: str) -> int:
     async with SessionLocal() as db:
-        slips = list(await db.scalars(select(PaySlip).where(PaySlip.pay_period_id == pay_period_id)))
-        for slip in slips:
-            recalculate_slip(slip)
+        rows = (
+            await db.execute(
+                select(PaySlip, Employee)
+                .join(Employee, Employee.id == PaySlip.employee_id)
+                .where(PaySlip.pay_period_id == pay_period_id, PaySlip.status != "approved")
+            )
+        ).all()
+        for slip, employee in rows:
+            recalculate_slip(slip, dependents_count=employee.dependents_count)
             slip.status = "draft"
         await db.commit()
-        return len(slips)
+        return len(rows)
 
 
 if celery_app is not None:

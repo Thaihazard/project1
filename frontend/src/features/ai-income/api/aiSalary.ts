@@ -21,6 +21,7 @@ export interface SalaryPredictionInput {
   simCompanySize: string;
   simIndustry: string;
   currentSalary?: number;
+  employeeId?: string;
 }
 
 export interface FeatureContribution {
@@ -35,6 +36,9 @@ export interface SalaryPrediction {
   minSalary: number;
   medianSalary: number;
   maxSalary: number;
+  annualMedianVnd: number;
+  rawMedianUsd: number;
+  usdToVndRate: number;
   changePercent: number;
   currency: string;
   salaryPeriod: string;
@@ -51,6 +55,8 @@ export interface AIMetadata {
   modelType: string | null;
   metrics: Record<string, number>;
   trainingRows: number | null;
+  usdToVndRate: number;
+  trainSalaryPeriod: string;
   currency: string;
   salaryPeriod: string;
   jobTitles: string[];
@@ -61,8 +67,100 @@ export interface AIMetadata {
   message: string | null;
 }
 
+export interface FeatureImportanceItem {
+  rank: number;
+  field: string;
+  feature: string;
+  importance: number;
+  weightPercent: number;
+}
+
+export interface AIModelReport {
+  serviceAvailable: boolean;
+  modelLoaded: boolean;
+  modelType: string | null;
+  metrics: Record<string, number>;
+  trainingRows: number | null;
+  usdToVndRate: number;
+  trainSalaryPeriod: string;
+  currency: string;
+  salaryPeriod: string;
+  importanceMethod: string;
+  featureImportances: FeatureImportanceItem[];
+  message: string | null;
+}
+
+export interface EmployeeVariance {
+  predictionId: string;
+  employeeId: string;
+  employeeName: string;
+  department: string;
+  title: string;
+  level: string;
+  currentSalary: number;
+  predictedMin: number;
+  predictedMedian: number;
+  predictedMax: number;
+  changeAmount: number;
+  changePercent: number;
+  flag: string;
+  topFactors: FeatureContribution[];
+  modelVersion: string;
+  predictedAt: string;
+}
+
+export interface HRInsights {
+  totalActiveEmployees: number;
+  predictedEmployees: number;
+  currentMonthlyPayroll: number;
+  projectedMonthlyPayroll: number;
+  payrollDelta: number;
+  underpaidCount: number;
+  inRangeCount: number;
+  overpaidCount: number;
+  topChanges: EmployeeVariance[];
+  lastRunAt: string | null;
+}
+
+export interface CompanyPredictResult {
+  predictedCount: number;
+  failedCount: number;
+  errors: Array<{ employeeId: string; detail: string }>;
+  insights: HRInsights;
+}
+
+export interface RetrainStatus {
+  serviceAvailable: boolean;
+  running: boolean;
+  lastStartedAt: string | null;
+  lastFinishedAt: string | null;
+  lastError: string | null;
+  lastMetrics: Record<string, number>;
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 export async function getAIMetadata(): Promise<AIMetadata> {
   const { data } = await api.get<AIMetadata>('/ai-salary/metadata');
+  return data;
+}
+
+export async function getAIModelReport(): Promise<AIModelReport> {
+  const { data } = await api.get<AIModelReport>('/ai-salary/model-report');
+  return data;
+}
+
+export async function getRetrainStatus(): Promise<RetrainStatus> {
+  const { data } = await api.get<RetrainStatus>('/ai-salary/retrain-status');
   return data;
 }
 
@@ -76,7 +174,27 @@ export async function predictSalary(input: SalaryPredictionInput): Promise<Salar
   return data;
 }
 
-export async function simulateBudget(input: { kpiWeight: number; tenureWeight: number; currentBudget: number }) {
-  const { data } = await api.post<{ currentBudget: number; projectedBudget: number; changeAmount: number; modelVersion: string; disclaimer: string }>('/ai-salary/budget-simulation', input);
+export async function getHRInsights(): Promise<HRInsights> {
+  const { data } = await api.get<HRInsights>('/ai-salary/hr-insights');
   return data;
+}
+
+export async function runCompanyPredictions(): Promise<CompanyPredictResult> {
+  const { data } = await api.post<CompanyPredictResult>('/ai-salary/predict-company');
+  return data;
+}
+
+export async function exportModelReportCsv(): Promise<void> {
+  const { data } = await api.get<Blob>('/ai-salary/model-report/export', { responseType: 'blob' });
+  downloadBlob(data, 'ai-model-weights-report.csv');
+}
+
+export async function exportEmployeePredictionsCsv(): Promise<void> {
+  const { data } = await api.get<Blob>('/ai-salary/predictions/export', { responseType: 'blob' });
+  downloadBlob(data, 'employee-ai-predictions.csv');
+}
+
+export async function exportPredictionsMLCsv(): Promise<void> {
+  const { data } = await api.get<Blob>('/ai-salary/predictions/export-ml-csv', { responseType: 'blob' });
+  downloadBlob(data, 'ai-predictions-ml-log.csv');
 }

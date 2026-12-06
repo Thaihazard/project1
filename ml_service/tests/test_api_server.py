@@ -65,9 +65,22 @@ def _write_ephemeral_csv(csv_path: Path, n_rows: int = 80) -> None:
 
 def test_ml_service_lifecycle(tmp_path: Path, monkeypatch) -> None:
     missing_model = tmp_path / "best_salary_model.pkl"
-    manager = ModelManager(model_path=missing_model)
+    csv_path = tmp_path / "Salary_Data.csv"
+    log_path = tmp_path / "predictions_ml_log.csv"
+    monkeypatch.setenv("PREDICTION_LOG_PATH", str(log_path))
+    monkeypatch.setenv("ML_USD_TO_VND_RATE", "26000")
+    monkeypatch.setenv("ML_TRAIN_SALARY_PERIOD", "year")
+    monkeypatch.setenv("ML_SALARY_CURRENCY", "VND")
+    monkeypatch.setenv("ML_SALARY_PERIOD", "month")
+
+    manager = ModelManager(model_path=missing_model, data_path=csv_path)
     monkeypatch.setattr(api_server, "model_manager", manager)
     client = TestClient(app)
+
+    # 0. Swagger/OpenAPI endpoints are disabled
+    assert client.get("/docs").status_code == 404
+    assert client.get("/redoc").status_code == 404
+    assert client.get("/openapi.json").status_code == 404
 
     # 1. Without a trained model, service stays up cleanly and reports model_loaded=False
     health = client.get("/health")
@@ -94,12 +107,12 @@ def test_ml_service_lifecycle(tmp_path: Path, monkeypatch) -> None:
         "sim_location_cost_level": 2,
         "sim_company_size": "51-500",
         "sim_industry": "Technology",
+        "current_salary": 150_000_000,
     }
     res_untrained = client.post("/predict", json=sample_payload)
     assert res_untrained.status_code == 503
 
     # 2. Train model from temporary CSV using the real ML branch trainer
-    csv_path = tmp_path / "Salary_Data.csv"
     _write_ephemeral_csv(csv_path, n_rows=80)
     trainer = SalaryModelTrainer(
         data_path=csv_path,
@@ -117,23 +130,59 @@ def test_ml_service_lifecycle(tmp_path: Path, monkeypatch) -> None:
     meta_data = reloaded.json()
     assert meta_data["model_loaded"] is True
     assert meta_data["model_type"] == "xgboost"
+    assert meta_data["usd_to_vnd_rate"] == 26000.0
     assert "Software Engineer" in meta_data["job_titles"]
     assert meta_data["title_to_family"]["Software Engineer"] == "Engineering"
     assert meta_data["title_to_seniority"]["Software Engineer"] == 2
 
-    # 4. Predict with auto-derived fields and verify real SHAP output
+    # 4. Predict with USD/year -> VND/month (x26,000 / 12) conversion + real SHAP + CSV log
     pred_res = client.post("/predict", json=sample_payload)
     assert pred_res.status_code == 200
     body = pred_res.json()
-    assert body["median_salary"] > 0
+    assert body["currency"] == "VND"
+    assert body["salary_period"] == "month"
+    assert body["raw_median_usd"] > 20_000
+    assert abs(body["annual_median_vnd"] - round(body["raw_median_usd"] * 26000.0)) <= 500
+    assert abs(body["median_salary"] - round(body["raw_median_usd"] * 26000.0 / 12.0)) <= 50
     assert body["model_version"] == "ml_branch_xgboost"
     assert "SHAP" in body["explanation_method"]
     assert len(body["contributions"]) == 19
     assert body["resolved_features"]["Career_Start_Age"] == 25.0
     assert body["resolved_features"]["Education_Ordinal"] == 1
     assert body["resolved_features"]["Job_Family"] == "Engineering"
+    assert log_path.is_file()
 
-    # 5. Consistency violation returns 422
+    # 5. Global model report exposes ranked 19 feature weights
+    report_res = client.get("/model-report")
+    assert report_res.status_code == 200
+    report = report_res.json()
+    assert report["model_loaded"] is True
+    assert len(report["feature_importances"]) == 19
+    assert abs(sum(i["weight_percent"] for i in report["feature_importances"]) - 100.0) < 0.5
+
+    # 6. Batch prediction endpoint works cleanly
+    batch_res = client.post(
+        "/predict-batch",
+        json={"items": [{"employee_id": "EMP-1", "payload": sample_payload}]},
+    )
+    assert batch_res.status_code == 200
+    assert len(batch_res.json()["results"]) == 1
+    assert batch_res.json()["errors"] == []
+
+    # 7. Append training data (without retrain) appends to Salary_Data.csv & deduplicates
+    append_row = {
+        **body["resolved_features"],
+        "Salary": 95000.0,
+    }
+    append_res = client.post(
+        "/training-data/append-and-retrain",
+        json={"rows": [append_row], "trigger_retrain": False},
+    )
+    assert append_res.status_code == 200, append_res.text
+    assert append_res.json()["rows_added"] == 1
+    assert append_res.json()["total_training_rows"] == 81
+
+    # 8. Consistency violation returns 422
     bad_payload = {**sample_payload, "sim_years_at_company": 10.0}
     bad_res = client.post("/predict", json=bad_payload)
     assert bad_res.status_code == 422
