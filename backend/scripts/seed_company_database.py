@@ -985,14 +985,22 @@ def export_employees_csv(employees: list[Employee], output_path: Path) -> None:
             })
 
 
-async def _fetch_ml_metadata() -> dict[str, Any] | None:
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            res = await client.get(f"{settings.ml_service_url.rstrip('/')}/metadata")
-            if res.status_code == 200:
-                return res.json()
-    except Exception:
-        return None
+async def _fetch_ml_metadata(retries: int = 5, delay_seconds: float = 1.5) -> dict[str, Any] | None:
+    url = f"{settings.ml_service_url.rstrip('/')}/metadata"
+    for attempt in range(1, retries + 1):
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                res = await client.get(url)
+                if res.status_code == 200:
+                    data = res.json()
+                    if data.get("model_loaded"):
+                        print(f"Synced categories & job titles from live ML Service ({url}).")
+                        return data
+        except Exception:
+            pass
+        if attempt < retries:
+            await asyncio.sleep(delay_seconds)
+    print(f"Warning: ML Service ({url}) not ready after {retries} attempts; using fallback categories.")
     return None
 
 

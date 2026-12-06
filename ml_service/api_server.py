@@ -15,7 +15,7 @@ import pandas as pd
 import shap
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from predict_salary import SalaryPredictor
 from preprocessing import (
@@ -80,13 +80,13 @@ def _resolve_prediction_log_path() -> Path:
 
 
 class PredictRequest(BaseModel):
-    age: float = Field(gt=0, le=100)
+    age: float = Field(ge=18, le=100)
     gender: str = Field(min_length=1, max_length=80)
     education_level: str = Field(min_length=1, max_length=80)
     job_title: str = Field(min_length=1, max_length=160)
     years_of_experience: float = Field(ge=0, le=80)
     education_ordinal: Optional[int] = Field(default=None, ge=0, le=3)
-    career_start_age: Optional[float] = Field(default=None, ge=0, le=100)
+    career_start_age: Optional[float] = Field(default=None, ge=18, le=100)
     seniority_level: Optional[int] = Field(default=None, ge=1, le=5)
     job_family: Optional[str] = Field(default=None, max_length=120)
     sim_avg_hours_per_week: float = Field(default=40.0, ge=0, le=168)
@@ -100,6 +100,12 @@ class PredictRequest(BaseModel):
     sim_company_size: str = Field(min_length=1, max_length=80)
     sim_industry: str = Field(min_length=1, max_length=120)
     current_salary: Optional[float] = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_min_working_age(self) -> "PredictRequest":
+        if (self.age - self.years_of_experience) < 18:
+            raise ValueError("Career start age (age - years_of_experience) must be at least 18.")
+        return self
 
 
 class ContributionItem(BaseModel):

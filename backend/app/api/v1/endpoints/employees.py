@@ -242,12 +242,15 @@ async def update_employee(
             if linked_user is not None:
                 linked_user.email = updates["email"]
 
-    # Validate merged ML numeric constraints before applying
+    # Validate merged ML numeric constraints before applying (minimum hiring/career start age = 18)
     merged_age = updates.get("age", employee.age)
     merged_exp = updates.get("years_experience", employee.years_experience)
     merged_tenure = updates.get("sim_years_at_company", employee.sim_years_at_company)
-    if merged_age is not None and merged_exp is not None and merged_exp > merged_age:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Số năm kinh nghiệm không được vượt quá tuổi")
+    if merged_age is not None and merged_exp is not None and (merged_age - merged_exp) < 18:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Tuổi bắt đầu đi làm (tuổi - số năm kinh nghiệm) phải từ 18 tuổi trở lên",
+        )
     if merged_tenure is not None and merged_exp is not None and merged_tenure > merged_exp:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,

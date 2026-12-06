@@ -58,3 +58,19 @@ def test_employee_to_ml_predict_body_clamps_constraints() -> None:
     assert body["sim_years_at_company"] == 2.5
     assert body["career_start_age"] == 23.5
     assert body["current_salary"] == 25_000_000
+
+
+def test_employee_create_rejects_under_18_career_start_age() -> None:
+    from pydantic import ValidationError
+    from app.schemas.employee import EmployeeCreate
+
+    with pytest.raises(ValidationError):
+        EmployeeCreate(
+            full_name="Test Underage",
+            email="underage@example.com",
+            title="Software Engineer",
+            department="Engineering",
+            base_salary=20_000_000,
+            age=25,
+            years_experience=10,
+        )

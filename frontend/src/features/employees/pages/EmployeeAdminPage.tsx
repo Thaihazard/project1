@@ -169,8 +169,9 @@ export default function EmployeeAdminPage() {
   }
 
   function updateCreateExperience(raw: string) {
-    const years = raw === '' ? null : Number(raw);
-    const nextAge = form.age != null && years != null && years > form.age ? years + 18 : form.age;
+    const years = raw === '' ? null : Math.max(0, Number(raw));
+    const currentAge = form.age ?? 22;
+    const nextAge = years != null && currentAge - years < 18 ? Math.min(90, Math.ceil(years + 18)) : form.age;
     const nextTenure = form.simYearsAtCompany != null && years != null ? Math.min(form.simYearsAtCompany, years) : form.simYearsAtCompany;
     setForm({
       ...form,
@@ -178,6 +179,23 @@ export default function EmployeeAdminPage() {
       age: nextAge,
       simYearsAtCompany: nextTenure,
       level: levelManuallyEdited ? form.level : inferLevelFromExperience(years),
+    });
+  }
+
+  function updateCreateAge(raw: string) {
+    const nextAge = raw === '' ? null : Math.max(18, Math.min(90, Number(raw)));
+    const maxExp = nextAge != null ? Math.max(0, +(nextAge - 18).toFixed(1)) : null;
+    const nextExp =
+      form.yearsExperience != null && maxExp != null && form.yearsExperience > maxExp
+        ? maxExp
+        : form.yearsExperience;
+    const nextTenure = form.simYearsAtCompany != null && nextExp != null ? Math.min(form.simYearsAtCompany, nextExp) : form.simYearsAtCompany;
+    setForm({
+      ...form,
+      age: nextAge,
+      yearsExperience: nextExp,
+      simYearsAtCompany: nextTenure,
+      level: levelManuallyEdited ? form.level : inferLevelFromExperience(nextExp),
     });
   }
 
@@ -321,8 +339,8 @@ export default function EmployeeAdminPage() {
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Đặc trưng hồ sơ cho mô hình ML (Salary_Data.csv)</p>
               <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="text-xs">Tuổi (Age)
-                  <input type="number" min={18} max={90} value={form.age ?? ''} onChange={(e) => setForm({ ...form, age: e.target.value === '' ? null : Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
+                <label className="text-xs">Tuổi (Age · ≥ 18)
+                  <input type="number" min={18} max={90} value={form.age ?? ''} onChange={(e) => updateCreateAge(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
                 </label>
                 <label className="text-xs">Giới tính (Gender)
                   <select value={form.gender ?? 'Male'} onChange={(e) => setForm({ ...form, gender: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
@@ -516,10 +534,15 @@ export default function EmployeeAdminPage() {
                     step="0.5"
                     value={editing.yearsExperience ?? ''}
                     onChange={(e) => {
-                      const years = e.target.value === '' ? null : Number(e.target.value);
+                      const years = e.target.value === '' ? null : Math.max(0, Number(e.target.value));
+                      const curAge = editing.age ?? 22;
+                      const nextAge = years != null && curAge - years < 18 ? Math.min(90, Math.ceil(years + 18)) : editing.age;
+                      const nextTenure = editing.simYearsAtCompany != null && years != null ? Math.min(editing.simYearsAtCompany, years) : editing.simYearsAtCompany;
                       setEditing({
                         ...editing,
                         yearsExperience: years,
+                        age: nextAge,
+                        simYearsAtCompany: nextTenure,
                         level: editLevelManual ? editing.level : inferLevelFromExperience(years),
                       });
                     }}
@@ -557,8 +580,27 @@ export default function EmployeeAdminPage() {
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Trường dữ liệu ML (19 features)</p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <label className="text-xs">Tuổi
-                    <input type="number" min={18} max={90} value={editing.age ?? ''} onChange={(e) => setEditing({ ...editing, age: e.target.value === '' ? null : Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
+                  <label className="text-xs">Tuổi (≥ 18)
+                    <input
+                      type="number"
+                      min={18}
+                      max={90}
+                      value={editing.age ?? ''}
+                      onChange={(e) => {
+                        const nextAge = e.target.value === '' ? null : Math.max(18, Math.min(90, Number(e.target.value)));
+                        const maxExp = nextAge != null ? Math.max(0, +(nextAge - 18).toFixed(1)) : null;
+                        const nextExp = editing.yearsExperience != null && maxExp != null && editing.yearsExperience > maxExp ? maxExp : editing.yearsExperience;
+                        const nextTenure = editing.simYearsAtCompany != null && nextExp != null ? Math.min(editing.simYearsAtCompany, nextExp) : editing.simYearsAtCompany;
+                        setEditing({
+                          ...editing,
+                          age: nextAge,
+                          yearsExperience: nextExp,
+                          simYearsAtCompany: nextTenure,
+                          level: editLevelManual ? editing.level : inferLevelFromExperience(nextExp),
+                        });
+                      }}
+                      className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5"
+                    />
                   </label>
                   <label className="text-xs">Giới tính
                     <select value={editing.gender ?? 'Male'} onChange={(e) => setEditing({ ...editing, gender: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">

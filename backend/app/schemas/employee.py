@@ -72,7 +72,7 @@ class EmployeeCreate(APIModel):
     certification_count: int | None = Field(default=None, ge=0, le=100)
     hire_date: date | None = None
     dependents_count: int = Field(default=0, ge=0, le=20)
-    age: float | None = Field(default=None, gt=15, le=100)
+    age: float | None = Field(default=None, ge=18, le=100)
     gender: str | None = Field(default="Male", max_length=40)
     education_level: str | None = Field(default="Bachelor's", max_length=80)
     job_family: str | None = Field(default=None, max_length=120)
@@ -115,8 +115,8 @@ class EmployeeCreate(APIModel):
 
     @model_validator(mode="after")
     def validate_ml_consistency(self) -> "EmployeeCreate":
-        if self.age is not None and self.years_experience is not None and self.years_experience > self.age:
-            raise ValueError("years_experience cannot exceed age")
+        if self.age is not None and self.years_experience is not None and (self.age - self.years_experience) < 18:
+            raise ValueError("Tuổi bắt đầu đi làm (tuổi - số năm kinh nghiệm) phải từ 18 tuổi trở lên")
         if (
             self.sim_years_at_company is not None
             and self.years_experience is not None
@@ -141,7 +141,7 @@ class EmployeeUpdate(APIModel):
     hire_date: date | None = None
     termination_date: date | None = None
     dependents_count: int | None = Field(default=None, ge=0, le=20)
-    age: float | None = Field(default=None, gt=15, le=100)
+    age: float | None = Field(default=None, ge=18, le=100)
     gender: str | None = Field(default=None, max_length=40)
     education_level: str | None = Field(default=None, max_length=80)
     job_family: str | None = Field(default=None, max_length=120)

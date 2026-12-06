@@ -1,19 +1,19 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.schemas.common import APIModel
 
 
 class AIPredictInput(APIModel):
-    age: float = Field(gt=0, le=100)
+    age: float = Field(ge=18, le=100)
     gender: str = Field(min_length=1, max_length=80)
     education_level: str = Field(min_length=1, max_length=80)
     job_title: str = Field(min_length=1, max_length=160)
     years_of_experience: float = Field(ge=0, le=80)
     education_ordinal: int | None = Field(default=None, ge=0, le=3)
-    career_start_age: float | None = Field(default=None, ge=0, le=100)
+    career_start_age: float | None = Field(default=None, ge=18, le=100)
     seniority_level: int | None = Field(default=None, ge=1, le=5)
     job_family: str | None = Field(default=None, max_length=120)
     sim_avg_hours_per_week: float = Field(default=40.0, ge=0, le=168)
@@ -28,6 +28,14 @@ class AIPredictInput(APIModel):
     sim_industry: str = Field(min_length=1, max_length=120)
     current_salary: float | None = Field(default=None, gt=0)
     employee_id: str | None = Field(default=None, max_length=40)
+
+    @model_validator(mode="after")
+    def validate_min_working_age(self) -> "AIPredictInput":
+        if (self.age - self.years_of_experience) < 18:
+            raise ValueError("Tuổi bắt đầu đi làm (Tuổi - Số năm kinh nghiệm) phải từ 18 tuổi trở lên")
+        if self.sim_years_at_company > self.years_of_experience:
+            raise ValueError("Thâm niên tại công ty không được lớn hơn tổng số năm kinh nghiệm")
+        return self
 
 
 class FeatureContribution(APIModel):

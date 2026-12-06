@@ -63,7 +63,7 @@ def employee_to_ml_predict_body(
     exp = float(employee.years_experience) if employee.years_experience is not None else 1.0
     exp = max(0.0, min(80.0, exp))
     age = float(employee.age) if employee.age is not None else max(22.0, exp + 22.0)
-    if age < exp:
+    if age - exp < 18.0:
         age = exp + 18.0
     age = min(100.0, max(18.0, age))
     years_at_company = compute_years_at_company(employee, reference_date=reference_date)

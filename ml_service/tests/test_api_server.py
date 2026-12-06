@@ -192,7 +192,11 @@ def test_ml_service_lifecycle(tmp_path: Path, monkeypatch) -> None:
     assert append_res.json()["rows_added"] == 1
     assert append_res.json()["total_training_rows"] == 82
 
-    # 8. Consistency violation returns 422
+    # 8. Consistency violations (sim_years > exp, or career_start_age < 18) return 422
     bad_payload = {**sample_payload, "sim_years_at_company": 10.0}
     bad_res = client.post("/predict", json=bad_payload)
     assert bad_res.status_code == 422
+
+    underage_payload = {**sample_payload, "age": 25, "years_of_experience": 10.0}
+    underage_res = client.post("/predict", json=underage_payload)
+    assert underage_res.status_code == 422

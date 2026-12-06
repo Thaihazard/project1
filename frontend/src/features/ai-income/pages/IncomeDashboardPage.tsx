@@ -113,24 +113,30 @@ function Employee() {
   useEffect(() => {
     const profile = profileQuery.data;
     if (!profile || profilePrefilled) return;
-    setForm((prev) => ({
-      ...prev,
-      age: profile.age ?? prev.age,
-      gender: profile.gender ?? prev.gender,
-      educationLevel: profile.educationLevel ?? prev.educationLevel,
-      jobTitle: profile.title || prev.jobTitle,
-      yearsOfExperience: profile.yearsExperience ?? prev.yearsOfExperience,
-      simAvgHoursPerWeek: profile.simAvgHoursPerWeek ?? prev.simAvgHoursPerWeek,
-      simProjectsCompleted: profile.simProjectsCompleted ?? prev.simProjectsCompleted,
-      simYearsAtCompany: profile.simYearsAtCompany ?? prev.simYearsAtCompany,
-      simNumJobChanges: profile.simNumJobChanges ?? prev.simNumJobChanges,
-      simEmploymentType: profile.simEmploymentType ?? prev.simEmploymentType,
-      simWorkMode: profile.simWorkMode ?? prev.simWorkMode,
-      simAbsenceDaysPerMonth: profile.simAbsenceDaysPerMonth ?? prev.simAbsenceDaysPerMonth,
-      simLocationCostLevel: profile.simLocationCostLevel ?? prev.simLocationCostLevel,
-      simCompanySize: profile.simCompanySize ?? prev.simCompanySize,
-      simIndustry: profile.simIndustry ?? prev.simIndustry,
-    }));
+    setForm((prev) => {
+      const nextAge = Math.max(18, profile.age ?? prev.age);
+      const maxExp = Math.max(0, +(nextAge - 18).toFixed(1));
+      const nextExp = Math.min(Math.max(0, profile.yearsExperience ?? prev.yearsOfExperience), maxExp);
+      const nextTenure = Math.min(Math.max(0, profile.simYearsAtCompany ?? prev.simYearsAtCompany), nextExp);
+      return {
+        ...prev,
+        age: nextAge,
+        gender: profile.gender ?? prev.gender,
+        educationLevel: profile.educationLevel ?? prev.educationLevel,
+        jobTitle: profile.title || prev.jobTitle,
+        yearsOfExperience: nextExp,
+        simAvgHoursPerWeek: profile.simAvgHoursPerWeek ?? prev.simAvgHoursPerWeek,
+        simProjectsCompleted: profile.simProjectsCompleted ?? prev.simProjectsCompleted,
+        simYearsAtCompany: nextTenure,
+        simNumJobChanges: profile.simNumJobChanges ?? prev.simNumJobChanges,
+        simEmploymentType: profile.simEmploymentType ?? prev.simEmploymentType,
+        simWorkMode: profile.simWorkMode ?? prev.simWorkMode,
+        simAbsenceDaysPerMonth: profile.simAbsenceDaysPerMonth ?? prev.simAbsenceDaysPerMonth,
+        simLocationCostLevel: profile.simLocationCostLevel ?? prev.simLocationCostLevel,
+        simCompanySize: profile.simCompanySize ?? prev.simCompanySize,
+        simIndustry: profile.simIndustry ?? prev.simIndustry,
+      };
+    });
     setProfilePrefilled(true);
   }, [profileQuery.data, profilePrefilled]);
 
@@ -179,7 +185,8 @@ function Employee() {
 
   const derivedFamily = meta?.titleToFamily[form.jobTitle];
   const derivedSeniority = meta?.titleToSeniority[form.jobTitle];
-  const derivedStartAge = Math.max(0, +(form.age - form.yearsOfExperience).toFixed(1));
+  const maxYearsExp = Math.max(0, Math.min(45, +(form.age - 18).toFixed(1)));
+  const derivedStartAge = Math.max(18, +(form.age - form.yearsOfExperience).toFixed(1));
 
   const topContributions = (aiPrediction.data?.contributions ?? []).slice(0, 8);
   const maxAbsImpact = Math.max(...topContributions.map((c) => Math.abs(c.impact)), 0.0001);
@@ -187,8 +194,18 @@ function Employee() {
   const updateNumeric = (key: keyof SalaryPredictionInput, val: number) => {
     setForm((prev) => {
       const next = { ...prev, [key]: val };
-      if (key === 'age' && next.yearsOfExperience > next.age) next.yearsOfExperience = next.age;
-      if (next.simYearsAtCompany > next.yearsOfExperience) next.simYearsAtCompany = next.yearsOfExperience;
+      if (key === 'age') {
+        next.age = Math.max(18, Math.min(65, val));
+        const allowedExp = Math.max(0, +(next.age - 18).toFixed(1));
+        if (next.yearsOfExperience > allowedExp) next.yearsOfExperience = allowedExp;
+      }
+      if (key === 'yearsOfExperience') {
+        const allowedExp = Math.max(0, +(next.age - 18).toFixed(1));
+        next.yearsOfExperience = Math.max(0, Math.min(val, allowedExp));
+      }
+      if (next.simYearsAtCompany > next.yearsOfExperience) {
+        next.simYearsAtCompany = next.yearsOfExperience;
+      }
       return next;
     });
   };
@@ -301,8 +318,8 @@ function Employee() {
               <input disabled={!modelReady} type="range" min="18" max="65" value={form.age} onChange={(e) => updateNumeric('age', +e.target.value)} className="mt-3 w-full accent-indigo-600" />
             </label>
             <label className="block text-sm sm:col-span-2">
-              <span className="text-slate-700">Số năm kinh nghiệm <b className="float-right text-indigo-700">{form.yearsOfExperience} năm (Bắt đầu đi làm: {derivedStartAge} tuổi)</b></span>
-              <input disabled={!modelReady} type="range" min="0" max={Math.min(45, form.age)} step="0.5" value={form.yearsOfExperience} onChange={(e) => updateNumeric('yearsOfExperience', +e.target.value)} className="mt-2 w-full accent-indigo-600" />
+              <span className="text-slate-700">Số năm kinh nghiệm <b className="float-right text-indigo-700">{form.yearsOfExperience} năm (Bắt đầu đi làm: {derivedStartAge} tuổi · tối thiểu 18)</b></span>
+              <input disabled={!modelReady} type="range" min="0" max={maxYearsExp} step="0.5" value={Math.min(form.yearsOfExperience, maxYearsExp)} onChange={(e) => updateNumeric('yearsOfExperience', +e.target.value)} className="mt-2 w-full accent-indigo-600" />
             </label>
           </div>
 
@@ -728,9 +745,9 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
         </section>
 
         <section className="rounded-2xl border bg-white p-6 shadow-sm xl:col-span-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <Heading title="Quản trị ML Microservice" subtitle="Trạng thái mô hình, retrain từ bảng lương và nguyên tắc phê duyệt." />
-            <BrainCircuit className="text-violet-600" />
+            <BrainCircuit className="shrink-0 text-violet-600" />
           </div>
           {authenticated && (
             <div className="mt-5 space-y-3 rounded-xl border bg-slate-50 p-4 text-xs">
