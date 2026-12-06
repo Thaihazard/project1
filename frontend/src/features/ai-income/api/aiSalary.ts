@@ -39,6 +39,7 @@ export interface SalaryPrediction {
   annualMedianVnd: number;
   rawMedianUsd: number;
   usdToVndRate: number;
+  marketFactor: number;
   changePercent: number;
   currency: string;
   salaryPeriod: string;
@@ -56,6 +57,7 @@ export interface AIMetadata {
   metrics: Record<string, number>;
   trainingRows: number | null;
   usdToVndRate: number;
+  marketFactor: number;
   trainSalaryPeriod: string;
   currency: string;
   salaryPeriod: string;
@@ -82,6 +84,7 @@ export interface AIModelReport {
   metrics: Record<string, number>;
   trainingRows: number | null;
   usdToVndRate: number;
+  marketFactor: number;
   trainSalaryPeriod: string;
   currency: string;
   salaryPeriod: string;

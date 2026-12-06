@@ -82,3 +82,57 @@ def test_build_20_employee_two_period_dataset_integrity() -> None:
         assert slip.gross_salary == slip.base_salary + slip.allowances + slip.bonus + slip.overtime_pay
         assert slip.insurance_deduction > 0
         assert slip.net_salary == max(0, slip.gross_salary - slip.insurance_deduction - slip.tax_deduction - slip.other_deductions)
+
+
+def test_seed_titles_match_career_levels_with_live_ml_metadata() -> None:
+    fake_meta = {
+        "model_loaded": True,
+        "job_titles": [
+            "Director of Data Science",
+            "Content Marketing Manager",
+            "Creative Director",
+            "Customer Service Representative",
+            "Junior Developer",
+            "Software Engineer",
+            "Senior Software Engineer",
+            "Data Analyst",
+            "Product Manager",
+            "Copywriter",
+        ],
+        "title_to_family": {
+            "Director of Data Science": "Data",
+            "Content Marketing Manager": "Marketing",
+            "Creative Director": "Design",
+            "Customer Service Representative": "Operations",
+            "Junior Developer": "Engineering",
+            "Software Engineer": "Engineering",
+            "Senior Software Engineer": "Engineering",
+            "Data Analyst": "Data",
+            "Product Manager": "Product",
+            "Copywriter": "Marketing",
+        },
+        "title_to_seniority": {
+            "Director of Data Science": 5,
+            "Content Marketing Manager": 3,
+            "Creative Director": 5,
+            "Customer Service Representative": 1,
+            "Junior Developer": 1,
+            "Software Engineer": 2,
+            "Senior Software Engineer": 4,
+            "Data Analyst": 2,
+            "Product Manager": 3,
+            "Copywriter": 2,
+        },
+        "categories": {
+            "Education Level": ["High School", "Bachelor's", "Master's", "PhD"],
+        },
+    }
+    bundle = build_company_dataset(count=20, seed=42, ml_metadata=fake_meta)
+    for emp in bundle.employees:
+        low_title = emp.title.lower()
+        if emp.level in ("Fresher", "Junior"):
+            assert "director" not in low_title
+            assert "manager" not in low_title
+            assert "senior" not in low_title
+        if emp.level == "Mid":
+            assert "director" not in low_title

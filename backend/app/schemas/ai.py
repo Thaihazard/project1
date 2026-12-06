@@ -45,6 +45,7 @@ class AIPredictOutput(APIModel):
     annual_median_vnd: int = 0
     raw_median_usd: float = 0.0
     usd_to_vnd_rate: float = 26000.0
+    market_factor: float = 0.20
     change_percent: float
     currency: str = "VND"
     salary_period: str = "month"
@@ -62,6 +63,7 @@ class AIMetadataOutput(APIModel):
     metrics: dict[str, float] = Field(default_factory=dict)
     training_rows: int | None = None
     usd_to_vnd_rate: float = 26000.0
+    market_factor: float = 0.20
     train_salary_period: str = "year"
     currency: str = "VND"
     salary_period: str = "month"
@@ -88,6 +90,7 @@ class AIModelReportOut(APIModel):
     metrics: dict[str, float] = Field(default_factory=dict)
     training_rows: int | None = None
     usd_to_vnd_rate: float = 26000.0
+    market_factor: float = 0.20
     train_salary_period: str = "year"
     currency: str = "VND"
     salary_period: str = "month"

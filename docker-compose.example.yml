@@ -32,6 +32,7 @@ services:
       MODEL_PATH: /app/model_registry/best_salary_model.pkl
       MODEL_TYPE: ${MODEL_TYPE:-auto}
       ML_USD_TO_VND_RATE: ${ML_USD_TO_VND_RATE:-26000}
+      ML_MARKET_FACTOR: ${ML_MARKET_FACTOR:-0.20}
       ML_TRAIN_SALARY_PERIOD: ${ML_TRAIN_SALARY_PERIOD:-year}
       ML_SALARY_CURRENCY: ${ML_SALARY_CURRENCY:-VND}
       ML_SALARY_PERIOD: ${ML_SALARY_PERIOD:-month}
@@ -53,6 +54,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       ML_SERVICE_URL: http://ml_service:8002
       ML_USD_TO_VND_RATE: ${ML_USD_TO_VND_RATE:-26000}
+      ML_MARKET_FACTOR: ${ML_MARKET_FACTOR:-0.20}
       ML_TRAIN_SALARY_PERIOD: ${ML_TRAIN_SALARY_PERIOD:-year}
       CORS_ORIGINS: '["https://${DOMAIN}", "http://localhost:3000", "http://127.0.0.1:3000"]'
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID}

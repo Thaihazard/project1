@@ -69,6 +69,7 @@ def test_ml_service_lifecycle(tmp_path: Path, monkeypatch) -> None:
     log_path = tmp_path / "predictions_ml_log.csv"
     monkeypatch.setenv("PREDICTION_LOG_PATH", str(log_path))
     monkeypatch.setenv("ML_USD_TO_VND_RATE", "26000")
+    monkeypatch.setenv("ML_MARKET_FACTOR", "0.20")
     monkeypatch.setenv("ML_TRAIN_SALARY_PERIOD", "year")
     monkeypatch.setenv("ML_SALARY_CURRENCY", "VND")
     monkeypatch.setenv("ML_SALARY_PERIOD", "month")
@@ -142,8 +143,10 @@ def test_ml_service_lifecycle(tmp_path: Path, monkeypatch) -> None:
     assert body["currency"] == "VND"
     assert body["salary_period"] == "month"
     assert body["raw_median_usd"] > 20_000
-    assert abs(body["annual_median_vnd"] - round(body["raw_median_usd"] * 26000.0)) <= 500
-    assert abs(body["median_salary"] - round(body["raw_median_usd"] * 26000.0 / 12.0)) <= 50
+    assert body["market_factor"] == 0.20
+    expected_annual_vnd = round(body["raw_median_usd"] * 26000.0 * 0.20)
+    assert abs(body["annual_median_vnd"] - expected_annual_vnd) <= 500
+    assert abs(body["median_salary"] - round(expected_annual_vnd / 12.0)) <= 50
     assert body["model_version"] == "ml_branch_xgboost"
     assert "SHAP" in body["explanation_method"]
     assert len(body["contributions"]) == 19

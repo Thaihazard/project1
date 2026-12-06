@@ -535,7 +535,7 @@ async def _build_ml_training_rows_from_payroll(
     meta = await salary_prediction_service.get_metadata()
     title_to_family = meta.title_to_family if meta.model_loaded else {}
     title_to_seniority = meta.title_to_seniority if meta.model_loaded else {}
-    rate = max(1.0, float(settings.ml_usd_to_vnd_rate))
+    rate = max(1.0, float(settings.ml_usd_to_vnd_rate) * max(0.01, float(settings.ml_market_factor)))
     is_yearly_train = settings.ml_train_salary_period.strip().lower() != "month"
 
     records: list[dict[str, object]] = []

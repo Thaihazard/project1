@@ -271,7 +271,7 @@ function Employee() {
 
         <section className="rounded-2xl border bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between">
-            <Heading title="Dự báo lương AI (19 đặc trưng · VNĐ)" subtitle={modelReady ? `Mô hình ${meta?.modelType} · Quy đổi tỷ giá ${new Intl.NumberFormat('vi-VN').format(meta?.usdToVndRate ?? 26000)} ₫/USD.` : 'Chờ huấn luyện mô hình từ dữ liệu thật.'} />
+            <Heading title="Dự báo lương AI (19 đặc trưng · VNĐ)" subtitle={modelReady ? `Mô hình ${meta?.modelType} · Quy đổi ${new Intl.NumberFormat('vi-VN').format(meta?.usdToVndRate ?? 26000)} ₫/USD × hệ số thị trường VN ${meta?.marketFactor ?? 0.2}.` : 'Chờ huấn luyện mô hình từ dữ liệu thật.'} />
             <SlidersHorizontal className="text-indigo-600" />
           </div>
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -566,7 +566,7 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
               Nhân viên có biến động lương dự đoán lớn nhất
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Xếp hạng theo độ lệch tuyệt đối giữa lương hiện tại và mức dự đoán AI (đã quy đổi từ USD/năm sang VNĐ/tháng theo tỷ giá {new Intl.NumberFormat('vi-VN').format(mlMeta?.usdToVndRate ?? 26000)} ₫/USD).
+              Xếp hạng theo độ lệch tuyệt đối giữa lương hiện tại và mức dự đoán AI (quy đổi từ USD/năm sang VNĐ/tháng với tỷ giá {new Intl.NumberFormat('vi-VN').format(mlMeta?.usdToVndRate ?? 26000)} ₫/USD × hệ số mặt bằng VN {mlMeta?.marketFactor ?? 0.2}).
             </p>
           </div>
           {insights?.lastRunAt && (

@@ -239,6 +239,61 @@ def _build_title_pool(ml_metadata: dict[str, Any] | None) -> list[tuple[str, str
     return specs
 
 
+_EXEC_OR_MGR_KEYWORDS = ("director", "vp", "chief", "ceo", "cto", "cfo", "head", "manager", "lead", "principal", "senior", "sr.")
+_EXEC_ONLY_KEYWORDS = ("director", "vp", "chief", "ceo", "cto", "cfo", "head", "principal")
+_JUNIOR_KEYWORDS = ("junior", "jr.", "intern", "entry", "trainee", "assistant", "rep", "representative", "associate", "coordinator")
+
+
+def _pick_title_for_level(
+    title_specs: list[tuple[str, str, int, str]],
+    level: str,
+    idx: int,
+    *,
+    preferred_dept: str | None = None,
+) -> tuple[str, str, int, str]:
+    """Select a Job Title whose seniority_level and title keywords match the employee's career level."""
+
+    def _has_any(title: str, keywords: tuple[str, ...]) -> bool:
+        low = title.lower()
+        return any(kw in low for kw in keywords)
+
+    def _matches(spec: tuple[str, str, int, str], strict: bool) -> bool:
+        title, _fam, sen, _dept = spec
+        if level == "Fresher":
+            if _has_any(title, _EXEC_OR_MGR_KEYWORDS):
+                return False
+            return (sen <= 1) if strict else (sen <= 2)
+        if level == "Junior":
+            if _has_any(title, _EXEC_OR_MGR_KEYWORDS):
+                return False
+            return (sen in (1, 2)) if strict else (sen <= 2)
+        if level == "Mid":
+            if _has_any(title, _EXEC_ONLY_KEYWORDS):
+                return False
+            if strict and (_has_any(title, ("senior", "sr.", "junior", "intern", "manager", "lead"))):
+                return False
+            return (sen in (2, 3)) if strict else (sen <= 3)
+        if level == "Senior":
+            if _has_any(title, ("junior", "jr.", "intern", "entry", "trainee")):
+                return False
+            return (sen in (3, 4)) if strict else (sen >= 2)
+        # Lead
+        if _has_any(title, ("junior", "jr.", "intern", "entry", "trainee")):
+            return False
+        return (sen >= 4) if strict else (sen >= 3)
+
+    base_pool = [s for s in title_specs if not preferred_dept or s[3] == preferred_dept] or title_specs
+    for pool in (base_pool, title_specs):
+        strict_matches = [s for s in pool if _matches(s, strict=True)]
+        if strict_matches:
+            return strict_matches[idx % len(strict_matches)]
+    for pool in (base_pool, title_specs):
+        relaxed_matches = [s for s in pool if _matches(s, strict=False)]
+        if relaxed_matches:
+            return relaxed_matches[idx % len(relaxed_matches)]
+    return FALLBACK_TITLE_SPECS[idx % len(FALLBACK_TITLE_SPECS)]
+
+
 def _pick_salary_vnd(level: str, rng: random.Random, skew: str) -> int:
     """Generate realistic Vietnam monthly base salary (VND) rounded to 500,000 VND with deliberate market variance."""
     bands = {
@@ -396,15 +451,15 @@ def build_company_dataset(
 
         level = infer_level_from_experience(years_exp)
 
-        # Pick title & department
+        # Pick title & department strictly aligned with career level (no Fresher Managers/Directors!)
         if is_manager:
             target_dept = DEPARTMENTS[idx % len(DEPARTMENTS)][1]
-            dept_specs = [s for s in title_specs if s[3] == target_dept and s[2] >= 3] or title_specs
-            title, job_family, seniority_level, department = dept_specs[idx % len(dept_specs)]
+            title, job_family, seniority_level, department = _pick_title_for_level(
+                title_specs, level, idx, preferred_dept=target_dept
+            )
             department = target_dept
         else:
-            spec = title_specs[idx % len(title_specs)]
-            title, job_family, seniority_level, department = spec
+            title, job_family, seniority_level, department = _pick_title_for_level(title_specs, level, idx)
 
         # Hire & termination dates
         if is_new_hire:

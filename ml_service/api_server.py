@@ -117,6 +117,7 @@ class PredictResponse(BaseModel):
     annual_median_vnd: int = 0
     raw_median_usd: float = 0.0
     usd_to_vnd_rate: float = 26000.0
+    market_factor: float = 0.20
     change_percent: float
     currency: str
     salary_period: str
@@ -165,6 +166,7 @@ class ModelReportResponse(BaseModel):
     metrics: Dict[str, float] = Field(default_factory=dict)
     training_rows: Optional[int] = None
     usd_to_vnd_rate: float = 26000.0
+    market_factor: float = 0.20
     train_salary_period: str = "year"
     currency: str = "VND"
     salary_period: str = "month"
@@ -180,6 +182,7 @@ class MetadataResponse(BaseModel):
     metrics: Dict[str, float] = Field(default_factory=dict)
     training_rows: Optional[int] = None
     usd_to_vnd_rate: float = 26000.0
+    market_factor: float = 0.20
     train_salary_period: str = "year"
     currency: str = "VND"
     salary_period: str = "month"
@@ -245,6 +248,14 @@ class ModelManager:
             return 26000.0
 
     @property
+    def market_factor(self) -> float:
+        try:
+            factor = float(os.getenv("ML_MARKET_FACTOR", "0.20"))
+            return factor if factor > 0 else 0.20
+        except ValueError:
+            return 0.20
+
+    @property
     def train_salary_period(self) -> str:
         raw = os.getenv("ML_TRAIN_SALARY_PERIOD", "year").strip().lower()
         return "month" if raw == "month" else "year"
@@ -262,19 +273,19 @@ class ModelManager:
         return self.predictor is not None
 
     def _convert_raw_usd_to_display(self, raw_usd: float) -> tuple[float, int]:
-        """Convert raw USD prediction (from Salary_Data.csv) to display currency/period + annual VND."""
-        rate = self.usd_to_vnd_rate
+        """Convert raw USD prediction (from Salary_Data.csv) to localized VND/month + annual VND."""
+        effective_rate = self.usd_to_vnd_rate * self.market_factor
         train_period = self.train_salary_period
         display_currency = self.currency.upper()
         display_period = self.salary_period.lower()
 
         annual_usd = raw_usd * 12.0 if train_period == "month" else raw_usd
-        annual_vnd = round(annual_usd * rate)
+        annual_vnd = round(annual_usd * effective_rate)
 
         if display_currency == "VND":
             if display_period == "year":
                 return float(annual_vnd), annual_vnd
-            return annual_usd * rate / 12.0, annual_vnd
+            return annual_usd * effective_rate / 12.0, annual_vnd
 
         # Non-VND display fallback (e.g. USD)
         if train_period == "year" and display_period == "month":
@@ -426,6 +437,7 @@ class ModelManager:
                     model_loaded=False,
                     model_path=str(self.model_path),
                     usd_to_vnd_rate=self.usd_to_vnd_rate,
+                    market_factor=self.market_factor,
                     train_salary_period=self.train_salary_period,
                     currency=self.currency,
                     salary_period=self.salary_period,
@@ -441,6 +453,7 @@ class ModelManager:
                 metrics=metrics,
                 training_rows=int(artifact.get("training_rows", 0)) or None,
                 usd_to_vnd_rate=self.usd_to_vnd_rate,
+                market_factor=self.market_factor,
                 train_salary_period=self.train_salary_period,
                 currency=self.currency,
                 salary_period=self.salary_period,
@@ -457,6 +470,7 @@ class ModelManager:
                 return ModelReportResponse(
                     model_loaded=False,
                     usd_to_vnd_rate=self.usd_to_vnd_rate,
+                    market_factor=self.market_factor,
                     train_salary_period=self.train_salary_period,
                     currency=self.currency,
                     salary_period=self.salary_period,
@@ -470,6 +484,7 @@ class ModelManager:
                 metrics=metrics,
                 training_rows=int(artifact.get("training_rows", 0)) or None,
                 usd_to_vnd_rate=self.usd_to_vnd_rate,
+                market_factor=self.market_factor,
                 train_salary_period=self.train_salary_period,
                 currency=self.currency,
                 salary_period=self.salary_period,
@@ -653,6 +668,7 @@ class ModelManager:
                 annual_median_vnd=annual_vnd,
                 raw_median_usd=round(raw_median_usd, 2),
                 usd_to_vnd_rate=self.usd_to_vnd_rate,
+                market_factor=self.market_factor,
                 change_percent=change_pct,
                 currency=self.currency,
                 salary_period=self.salary_period,
@@ -662,8 +678,8 @@ class ModelManager:
                 resolved_features=record,
                 disclaimer=(
                     f"Kết quả quy đổi từ mô hình USD/{'năm' if self.train_salary_period == 'year' else 'tháng'} "
-                    f"sang {self.currency}/{self.salary_period} (tỷ giá {int(self.usd_to_vnd_rate):,} ₫/USD). "
-                    "Chỉ mang tính tham khảo và cần con người phê duyệt."
+                    f"sang {self.currency}/{self.salary_period} (tỷ giá {int(self.usd_to_vnd_rate):,} ₫/USD · "
+                    f"hệ số mặt bằng VN {self.market_factor:g}). Chỉ mang tính tham khảo và cần con người phê duyệt."
                 ),
             )
 

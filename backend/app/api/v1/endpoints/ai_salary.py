@@ -193,6 +193,7 @@ async def export_ai_model_report(_: User = Depends(require_roles("hr"))) -> Resp
     writer.writerow(["RMSE (USD)", report.metrics.get("RMSE", "")])
     writer.writerow(["R2", report.metrics.get("R2", "")])
     writer.writerow(["Exchange Rate (VND/USD)", report.usd_to_vnd_rate])
+    writer.writerow(["Vietnam Market Factor", report.market_factor])
     writer.writerow(["Importance Method", report.importance_method])
     writer.writerow([])
     writer.writerow(["Rank", "Feature Field", "Feature Label", "Importance Score", "Weight (%)"])
@@ -379,7 +380,7 @@ async def export_predictions_ml_csv(
     if not preds:
         raise HTTPException(status_code=404, detail="Chưa có bản ghi dự đoán nào để xuất CSV ML.")
 
-    rate = max(1.0, float(settings.ml_usd_to_vnd_rate))
+    rate = max(1.0, float(settings.ml_usd_to_vnd_rate) * max(0.01, float(settings.ml_market_factor)))
     is_yearly = settings.ml_train_salary_period.strip().lower() != "month"
     fieldnames = [*ML_FEATURE_COLUMNS, "Predicted_Salary_USD", "Predicted_Salary_VND", "Employee_ID", "Predicted_At"]
     buffer = io.StringIO()
