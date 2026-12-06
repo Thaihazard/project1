@@ -30,8 +30,14 @@ async def initialize_database() -> None:
                     db.add(offering)
             await db.flush()
         if await db.scalar(select(User.id).limit(1)):
-            if settings.app_env.lower() != "production":
-                await db.execute(update(Employee).where(Employee.id.in_(["EMP-1001", "EMP-1002"])).values(manager_id="EMP-1003"))
+            if settings.app_env.lower() != "production" and await db.get(PayPeriod, "2026-Q3"):
+                # Legacy demo-only backfill when the original 3-employee Q3 2026 dataset is present.
+                if await db.get(Employee, "EMP-1003"):
+                    await db.execute(
+                        update(Employee)
+                        .where(Employee.id.in_(["EMP-1001", "EMP-1002"]), Employee.manager_id.is_(None))
+                        .values(manager_id="EMP-1003")
+                    )
                 contract_seeds = [
                     Contract(id="CON-EMP-1001", employee_id="EMP-1001", contract_type="Indefinite", start_date=date(2023, 1, 1), base_salary=25_000_000, status="active"),
                     Contract(id="CON-EMP-1002", employee_id="EMP-1002", contract_type="Fixed-term", start_date=date(2025, 1, 1), end_date=date(2027, 1, 1), base_salary=20_000_000, status="active"),
@@ -40,7 +46,12 @@ async def initialize_database() -> None:
                 for contract in contract_seeds:
                     if await db.get(Employee, contract.employee_id) and not await db.get(Contract, contract.id):
                         db.add(contract)
-                if not await db.get(PayrollProposal, "B-204"):
+                if (
+                    not await db.get(PayrollProposal, "B-204")
+                    and await db.get(Employee, "EMP-1001")
+                    and await db.get(Employee, "EMP-1002")
+                    and await db.get(Employee, "EMP-1003")
+                ):
                     db.add_all([
                         PayrollProposal(id="B-204", employee_id="EMP-1001", pay_period_id="2026-Q3", proposed_change_percent=10.7, proposed_change_amount=3_000_000, reason="High performance; below internal market range."),
                         PayrollProposal(id="B-205", employee_id="EMP-1003", pay_period_id="2026-Q3", proposed_change_percent=4.2, proposed_change_amount=1_200_000, reason="Expanded scope of responsibilities."),
