@@ -249,9 +249,11 @@ def _pick_title_for_level(
     level: str,
     idx: int,
     *,
+    years_exp: float = 0.0,
+    is_manager: bool = False,
     preferred_dept: str | None = None,
 ) -> tuple[str, str, int, str]:
-    """Select a Job Title whose seniority_level and title keywords match the employee's career level."""
+    """Select a Job Title whose seniority_level and title keywords match career level and years of experience."""
 
     def _has_any(title: str, keywords: tuple[str, ...]) -> bool:
         low = title.lower()
@@ -259,6 +261,9 @@ def _pick_title_for_level(
 
     def _matches(spec: tuple[str, str, int, str], strict: bool) -> bool:
         title, _fam, sen, _dept = spec
+        # Never assign executive/principal titles to employees with < 7 years experience
+        if years_exp < 7.0 and _has_any(title, _EXEC_ONLY_KEYWORDS):
+            return False
         if level == "Fresher":
             if _has_any(title, _EXEC_OR_MGR_KEYWORDS):
                 return False
@@ -270,17 +275,19 @@ def _pick_title_for_level(
         if level == "Mid":
             if _has_any(title, _EXEC_ONLY_KEYWORDS):
                 return False
-            if strict and (_has_any(title, ("senior", "sr.", "junior", "intern", "manager", "lead"))):
+            if strict and _has_any(title, ("senior", "sr.", "junior", "intern", "manager", "lead")):
                 return False
             return (sen in (2, 3)) if strict else (sen <= 3)
         if level == "Senior":
             if _has_any(title, ("junior", "jr.", "intern", "entry", "trainee")):
                 return False
-            return (sen in (3, 4)) if strict else (sen >= 2)
+            if not is_manager and _has_any(title, ("manager",)):
+                return False
+            return (sen in (2, 3, 4)) if strict else (sen >= 2)
         # Lead
         if _has_any(title, ("junior", "jr.", "intern", "entry", "trainee")):
             return False
-        return (sen >= 4) if strict else (sen >= 3)
+        return (sen >= 3) if strict else (sen >= 2)
 
     base_pool = [s for s in title_specs if not preferred_dept or s[3] == preferred_dept] or title_specs
     for pool in (base_pool, title_specs):
@@ -295,21 +302,21 @@ def _pick_title_for_level(
 
 
 def _pick_salary_vnd(level: str, rng: random.Random, skew: str) -> int:
-    """Generate realistic Vietnam monthly base salary (VND) rounded to 500,000 VND with deliberate market variance."""
+    """Generate realistic Vietnam monthly base salary (VND) rounded to 500,000 VND with moderate market variance."""
     bands = {
-        "Fresher": (10_000_000, 14_000_000),
-        "Junior": (15_000_000, 21_000_000),
-        "Mid": (22_000_000, 30_000_000),
-        "Senior": (32_000_000, 46_000_000),
-        "Lead": (48_000_000, 68_000_000),
+        "Fresher": (11_500_000, 15_000_000),
+        "Junior": (15_500_000, 20_500_000),
+        "Mid": (21_500_000, 28_500_000),
+        "Senior": (30_000_000, 41_000_000),
+        "Lead": (46_000_000, 62_000_000),
     }
     low, high = bands.get(level, (20_000_000, 30_000_000))
     raw = rng.uniform(low, high)
     if skew == "underpaid":
-        raw *= 0.80
+        raw *= 0.90
     elif skew == "overpaid":
-        raw *= 1.22
-    return max(9_000_000, int(round(raw / 500_000) * 500_000))
+        raw *= 1.12
+    return max(10_000_000, int(round(raw / 500_000) * 500_000))
 
 
 def build_company_dataset(
@@ -451,15 +458,17 @@ def build_company_dataset(
 
         level = infer_level_from_experience(years_exp)
 
-        # Pick title & department strictly aligned with career level (no Fresher Managers/Directors!)
+        # Pick title & department strictly aligned with career level & experience
         if is_manager:
             target_dept = DEPARTMENTS[idx % len(DEPARTMENTS)][1]
             title, job_family, seniority_level, department = _pick_title_for_level(
-                title_specs, level, idx, preferred_dept=target_dept
+                title_specs, level, idx, years_exp=years_exp, is_manager=True, preferred_dept=target_dept
             )
             department = target_dept
         else:
-            title, job_family, seniority_level, department = _pick_title_for_level(title_specs, level, idx)
+            title, job_family, seniority_level, department = _pick_title_for_level(
+                title_specs, level, idx, years_exp=years_exp, is_manager=False
+            )
 
         # Hire & termination dates
         if is_new_hire:

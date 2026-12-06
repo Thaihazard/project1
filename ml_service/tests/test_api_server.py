@@ -113,13 +113,19 @@ def test_ml_service_lifecycle(tmp_path: Path, monkeypatch) -> None:
     res_untrained = client.post("/predict", json=sample_payload)
     assert res_untrained.status_code == 503
 
-    # 2. Train model from temporary CSV using the real ML branch trainer
+    # 2. Train model from temporary CSV (including an extreme $350 typo outlier that must be filtered)
     _write_ephemeral_csv(csv_path, n_rows=80)
+    raw_df = pd.read_csv(csv_path)
+    typo_row = raw_df.iloc[0].copy()
+    typo_row["Salary"] = 350.0
+    pd.concat([raw_df, pd.DataFrame([typo_row])], ignore_index=True).to_csv(csv_path, index=False)
+
     trainer = SalaryModelTrainer(
         data_path=csv_path,
         model_output_path=missing_model,
         model_type="xgboost",
         rare_threshold=5,
+        min_salary=15000.0,
     )
     trainer.train()
     assert missing_model.is_file()
@@ -131,6 +137,7 @@ def test_ml_service_lifecycle(tmp_path: Path, monkeypatch) -> None:
     meta_data = reloaded.json()
     assert meta_data["model_loaded"] is True
     assert meta_data["model_type"] == "xgboost"
+    assert meta_data["training_rows"] == 80
     assert meta_data["usd_to_vnd_rate"] == 26000.0
     assert "Software Engineer" in meta_data["job_titles"]
     assert meta_data["title_to_family"]["Software Engineer"] == "Engineering"
@@ -183,7 +190,7 @@ def test_ml_service_lifecycle(tmp_path: Path, monkeypatch) -> None:
     )
     assert append_res.status_code == 200, append_res.text
     assert append_res.json()["rows_added"] == 1
-    assert append_res.json()["total_training_rows"] == 81
+    assert append_res.json()["total_training_rows"] == 82
 
     # 8. Consistency violation returns 422
     bad_payload = {**sample_payload, "sim_years_at_company": 10.0}

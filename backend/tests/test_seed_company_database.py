@@ -136,3 +136,7 @@ def test_seed_titles_match_career_levels_with_live_ml_metadata() -> None:
             assert "senior" not in low_title
         if emp.level == "Mid":
             assert "director" not in low_title
+        if (emp.years_experience or 0) < 7.0:
+            assert "director" not in low_title
+            assert "principal" not in low_title
+            assert "chief" not in low_title

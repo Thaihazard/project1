@@ -404,6 +404,7 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
 function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () => void }) {
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [varianceFilter, setVarianceFilter] = useState<'all' | 'Underpaid' | 'Overpaid' | 'Trong dải'>('all');
   const authenticated = isHr;
   const queryClient = useQueryClient();
 
@@ -461,6 +462,9 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
   const pendingProposals = authenticated ? (proposalsQuery.data ?? []).filter((p) => p.status === 'pending') : [];
   const topWeights = (report?.featureImportances ?? []).slice(0, 12);
   const maxWeight = Math.max(...topWeights.map((w) => w.weightPercent), 1);
+  const filteredChanges = (insights?.topChanges ?? []).filter(
+    (emp) => varianceFilter === 'all' || emp.flag === varianceFilter,
+  );
 
   const handleExport = async (fn: () => Promise<void>, fallbackErr: string) => {
     if (!authenticated) return onRequireLogin();
@@ -569,9 +573,34 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
               Xếp hạng theo độ lệch tuyệt đối giữa lương hiện tại và mức dự đoán AI (quy đổi từ USD/năm sang VNĐ/tháng với tỷ giá {new Intl.NumberFormat('vi-VN').format(mlMeta?.usdToVndRate ?? 26000)} ₫/USD × hệ số mặt bằng VN {mlMeta?.marketFactor ?? 0.2}).
             </p>
           </div>
-          {insights?.lastRunAt && (
-            <span className="text-xs text-slate-500">Cập nhật: {new Date(insights.lastRunAt).toLocaleString('vi-VN')}</span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {authenticated && (
+              <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+                {(
+                  [
+                    ['all', `Tất cả (${insights?.topChanges.length ?? 0})`],
+                    ['Underpaid', `Underpaid (${insights?.underpaidCount ?? 0})`],
+                    ['Overpaid', `Overpaid (${insights?.overpaidCount ?? 0})`],
+                    ['Trong dải', `Trong dải (${insights?.inRangeCount ?? 0})`],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setVarianceFilter(key)}
+                    className={`rounded-lg px-2.5 py-1 transition-colors ${
+                      varianceFilter === key ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {insights?.lastRunAt && (
+              <span className="text-xs text-slate-500">Cập nhật: {new Date(insights.lastRunAt).toLocaleString('vi-VN')}</span>
+            )}
+          </div>
         </div>
         {authenticated ? (
           <div className="overflow-x-auto">
@@ -589,7 +618,7 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {(insights?.topChanges ?? []).map((emp, idx) => (
+                {filteredChanges.map((emp, idx) => (
                   <tr key={emp.predictionId}>
                     <td className="p-4 font-semibold text-slate-500">{idx + 1}</td>
                     <td className="p-4">
@@ -639,9 +668,11 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
                 ))}
               </tbody>
             </table>
-            {!(insights?.topChanges.length) && (
+            {!filteredChanges.length && (
               <p className="p-8 text-center text-sm text-slate-500">
-                Chưa có kết quả dự đoán cho nhân sự. Hãy bấm <b>Chạy dự đoán AI toàn công ty</b> ở góc trên để phân tích biến động thu nhập.
+                {(insights?.topChanges.length ?? 0) > 0
+                  ? 'Không có nhân viên nào thuộc nhóm lọc này.'
+                  : <>Chưa có kết quả dự đoán cho nhân sự. Hãy bấm <b>Chạy dự đoán AI toàn công ty</b> ở góc trên để phân tích biến động thu nhập.</>}
               </p>
             )}
           </div>

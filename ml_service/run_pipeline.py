@@ -33,6 +33,8 @@ MODEL_TYPE = os.getenv("MODEL_TYPE", "auto").lower()
 RARE_THRESHOLD = int(os.getenv("RARE_THRESHOLD", 20))
 TEST_SIZE = float(os.getenv("TEST_SIZE", 0.2))
 RANDOM_STATE = int(os.getenv("RANDOM_STATE", 42))
+_TRAIN_PERIOD = os.getenv("ML_TRAIN_SALARY_PERIOD", "year").strip().lower()
+MIN_TRAIN_SALARY = float(os.getenv("MIN_TRAIN_SALARY", "1000" if _TRAIN_PERIOD == "month" else "15000"))
 
 
 class SalaryModelTrainer:
@@ -47,6 +49,7 @@ class SalaryModelTrainer:
         random_state=42,
         rare_threshold=20,
         n_splits=5,
+        min_salary=None,
     ):
         self.data_path = Path(data_path) if data_path is not None else PROJECT_ROOT / "archive" / "Salary_Data.csv"
         if not self.data_path.is_absolute():
@@ -65,6 +68,7 @@ class SalaryModelTrainer:
         self.random_state = random_state
         self.rare_threshold = rare_threshold
         self.n_splits = n_splits
+        self.min_salary = MIN_TRAIN_SALARY if min_salary is None else float(min_salary)
 
     def train(self) -> dict:
         """Select, fit, evaluate, and serialize one salary prediction pipeline."""
@@ -83,7 +87,15 @@ class SalaryModelTrainer:
         if not np.isfinite(salary).all() or (salary <= 0).any():
             raise ValueError("Salary must contain finite positive numeric values for log1p training.")
         df["Salary"] = salary
-        print(f"Using {len(df)} complete rows; removed {raw_rows - len(df)} duplicate/incomplete rows.")
+        if self.min_salary > 0:
+            before_outlier = len(df)
+            df = df[df["Salary"] >= self.min_salary].copy()
+            dropped_outliers = before_outlier - len(df)
+            if dropped_outliers > 0:
+                print(f"Filtered {dropped_outliers} low-salary outlier row(s) with Salary < {self.min_salary:g}.")
+        if len(df) < 10:
+            raise ValueError(f"Too few valid rows ({len(df)}) remaining after filtering Salary < {self.min_salary:g}.")
+        print(f"Using {len(df)} complete rows; removed {raw_rows - len(df)} duplicate/incomplete/outlier rows.")
         X = df.drop(columns=["Salary"])
         y = df["Salary"]
         X_train, X_test, y_train, y_test = train_test_split(
