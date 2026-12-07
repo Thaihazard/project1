@@ -6,6 +6,7 @@ import { Pagination, usePagination } from '@/components/ui/Pagination';
 import api from '@/lib/axios';
 import { FIXED_DEPARTMENTS } from '@/features/employees/api/employeeAdmin';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useTranslation } from '@/store/useLocaleStore';
 
 interface AttendanceRecord {
   id: string;
@@ -58,19 +59,6 @@ interface ServerTime {
 type DatePreset = 'all' | 'today' | '7d' | 'this_month' | 'last_month' | 'last_2_months' | 'custom';
 type HrTab = 'attendance' | 'leave' | 'overtime';
 
-const LEAVE_LABELS: Record<string, string> = {
-  annual: 'Nghỉ phép năm',
-  sick: 'Nghỉ ốm',
-  personal: 'Việc riêng',
-  unpaid: 'Nghỉ không lương',
-};
-
-const REQUEST_STATUS_LABELS: Record<string, string> = {
-  pending: 'Chờ Manager duyệt',
-  approved: 'Đã duyệt',
-  rejected: 'Từ chối',
-};
-
 function parseIsoParts(iso: string): [number, number, number] {
   const [y, m, d] = iso.split('-').map(Number);
   return [y, m, d];
@@ -94,22 +82,15 @@ function getPresetRangeFromServerDate(
 ): { startDate: string; endDate: string } {
   if (!serverDateIso || preset === 'all') return { startDate: '', endDate: '' };
   const [y, m, d] = parseIsoParts(serverDateIso);
-  if (preset === 'today') {
-    return { startDate: serverDateIso, endDate: serverDateIso };
-  }
-  if (preset === '7d') {
-    return { startDate: toIsoDate(y, m, d - 6), endDate: serverDateIso };
-  }
-  if (preset === 'this_month') {
-    return { startDate: toIsoDate(y, m, 1), endDate: toIsoDate(y, m, lastDayOfMonth(y, m)) };
-  }
+  if (preset === 'today') return { startDate: serverDateIso, endDate: serverDateIso };
+  if (preset === '7d') return { startDate: toIsoDate(y, m, d - 6), endDate: serverDateIso };
+  if (preset === 'this_month') return { startDate: toIsoDate(y, m, 1), endDate: toIsoDate(y, m, lastDayOfMonth(y, m)) };
   if (preset === 'last_month') {
     const dt = new Date(Date.UTC(y, m - 2, 1));
     const ly = dt.getUTCFullYear();
     const lm = dt.getUTCMonth() + 1;
     return { startDate: toIsoDate(ly, lm, 1), endDate: toIsoDate(ly, lm, lastDayOfMonth(ly, lm)) };
   }
-  // last_2_months: from 1st of (month - 2) to end of (month - 1)
   const dtStart = new Date(Date.UTC(y, m - 3, 1));
   const dtEnd = new Date(Date.UTC(y, m - 1, 0));
   return {
@@ -120,7 +101,6 @@ function getPresetRangeFromServerDate(
 
 function formatServerTimeFallback(value: string | null): string {
   if (!value) return '—';
-  // Fixed Asia/Ho_Chi_Minh fallback (never browser local timezone)
   return new Date(value).toLocaleTimeString('vi-VN', {
     hour: '2-digit',
     minute: '2-digit',
@@ -135,10 +115,23 @@ function formatServerDateFallback(iso: string): string {
 
 export default function TimekeepingPage() {
   const user = useAuthStore((state) => state.user);
+  const { t, locale } = useTranslation();
   const isHr = user?.role === 'hr';
   const isManager = user?.role === 'manager';
   const isReviewer = isHr || isManager;
   const client = useQueryClient();
+
+  const LEAVE_LABELS: Record<string, string> = {
+    annual: t('leave.annual'),
+    sick: t('leave.sick'),
+    personal: t('leave.personal'),
+    unpaid: t('leave.unpaid'),
+  };
+  const REQUEST_STATUS_LABELS: Record<string, string> = {
+    pending: t('status.pendingManager'),
+    approved: t('status.approved'),
+    rejected: t('status.rejected'),
+  };
 
   const [hrTab, setHrTab] = useState<HrTab>('attendance');
   const [preset, setPreset] = useState<DatePreset>(isReviewer ? 'last_2_months' : 'all');
@@ -261,48 +254,41 @@ export default function TimekeepingPage() {
     hrOvertimePager.resetPage();
   }, [departmentFilter, hrTab]);
 
-  const apiError = records.error as { response?: { status?: number; data?: { detail?: string } } } | null;
-  const loadErrorMessage = apiError?.response?.status === 401
-    ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để xem dữ liệu chấm công.'
-    : apiError?.response?.status === 403
-      ? 'Tài khoản hiện tại không có quyền xem bảng chấm công này.'
-      : apiError?.response?.data?.detail ?? 'Không thể tải lịch sử chấm công. Hãy kiểm tra backend và thử tải lại.';
-
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-6">
+    <main className="mx-auto max-w-6xl space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Link to="/" className="text-sm text-indigo-700">← AI CompHub</Link>
-          <h1 className="mt-3 text-2xl font-bold">
-            {isHr ? 'Báo cáo công toàn công ty' : isManager ? 'Chấm công nhóm' : 'Chấm công & thời gian làm việc'}
+          <Link to="/" className="text-xs font-semibold text-olive-700 hover:underline dark:text-olive-300">{t('common.backHome')}</Link>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-olive-950 dark:text-white">
+            {isHr ? t('timekeeping.hrTitle') : isManager ? t('timekeeping.mgrTitle') : t('timekeeping.empTitle')}
           </h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm text-olive-500 dark:text-olive-400">
             {isHr
-              ? 'Chế độ chỉ xem (Read-only) tổng hợp chấm công, nghỉ phép và OT đã duyệt phục vụ đối chiếu tính lương. Quyền phê duyệt thuộc về Quản lý phòng ban.'
-              : 'Giờ chấm công được chuẩn hóa trực tiếp từ máy chủ theo múi giờ Việt Nam (UTC+7).'}
+              ? (locale === 'en' ? 'Read-only workforce report consolidating attendance, leave, and approved OT.' : 'Chế độ chỉ xem (Read-only) tổng hợp chấm công, nghỉ phép và OT đã duyệt phục vụ đối chiếu tính lương.')
+              : (locale === 'en' ? 'Attendance timestamps are standardized on the server in Vietnam time (UTC+7).' : 'Giờ chấm công được chuẩn hóa trực tiếp từ máy chủ theo múi giờ Việt Nam (UTC+7).')}
           </p>
         </div>
         <div className="flex items-center gap-2">
           {!isHr && (
-            <Link to="/leave" className="rounded-lg border px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
-              {isManager ? 'Duyệt nghỉ phép & OT' : 'Nghỉ phép & OT'}
+            <Link to="/leave" className="btn-outline-olive text-xs">
+              {isManager ? t('nav.approveLeave') : t('nav.leave')}
             </Link>
           )}
           {isHr && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
-              <Eye size={14} /> Chỉ xem (Read-only)
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-olive-200 bg-olive-100 px-3 py-1.5 text-xs font-semibold text-olive-700 dark:border-olive-700 dark:bg-olive-800 dark:text-olive-300">
+              <Eye size={14} /> {t('common.viewOnly')}
             </span>
           )}
         </div>
       </header>
 
       {isHr && (
-        <div className="flex flex-wrap gap-1.5 rounded-2xl border bg-white p-1.5 shadow-sm">
+        <div className="surface-card flex flex-wrap gap-1.5 p-1.5">
           {(
             [
-              ['attendance', 'Bảng chấm công'],
-              ['leave', 'Tổng hợp nghỉ phép'],
-              ['overtime', 'Tổng hợp làm thêm giờ (OT)'],
+              ['attendance', t('timekeeping.tabAttendance')],
+              ['leave', t('timekeeping.tabLeave')],
+              ['overtime', t('timekeeping.tabOvertime')],
             ] as const
           ).map(([tabKey, label]) => (
             <button
@@ -310,7 +296,9 @@ export default function TimekeepingPage() {
               type="button"
               onClick={() => setHrTab(tabKey)}
               className={`rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
-                hrTab === tabKey ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+                hrTab === tabKey
+                  ? 'bg-olive-900 text-olive-300 shadow-sm dark:bg-olive-500 dark:text-olive-950'
+                  : 'text-olive-500 hover:bg-olive-50 dark:text-olive-400 dark:hover:bg-olive-800'
               }`}
             >
               {label}
@@ -320,17 +308,17 @@ export default function TimekeepingPage() {
       )}
 
       {canTrack && (
-        <section className="rounded-2xl border bg-white p-5">
-          <p className="text-sm text-slate-600">
-            Hôm nay (giờ máy chủ UTC+7) · <b>{serverToday ? formatServerDateFallback(serverToday) : '…'}</b>
-            {serverTimeQuery.data?.serverTime ? ` · ${serverTimeQuery.data.serverTime}` : ''}
+        <section className="olive-spotlight p-5">
+          <p className="text-sm text-olive-300 tabular-nums">
+            {locale === 'en' ? 'Server time (UTC+7)' : 'Hôm nay (giờ máy chủ UTC+7)'} · <b className="text-white">{serverToday ? formatServerDateFallback(serverToday) : '…'}</b>
+            {serverTimeQuery.data?.serverTime ? <span className="ml-2 font-bold text-olive-300">{serverTimeQuery.data.serverTime}</span> : ''}
           </p>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <button disabled={!!todayRecord || checkIn.isPending} onClick={() => checkIn.mutate()} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-              {todayRecord ? `Đã vào lúc ${todayRecord.checkInDisplay || formatServerTimeFallback(todayRecord.checkIn)}` : 'Chấm công vào'}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button disabled={!!todayRecord || checkIn.isPending} onClick={() => checkIn.mutate()} className="btn-olive">
+              {todayRecord ? `${t('timekeeping.checkIn')}: ${todayRecord.checkInDisplay || formatServerTimeFallback(todayRecord.checkIn)}` : t('timekeeping.checkIn')}
             </button>
-            <button disabled={!todayRecord || !!todayRecord.checkOut || checkOut.isPending} onClick={() => checkOut.mutate()} className="rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50">
-              {todayRecord?.checkOut ? `Đã ra lúc ${todayRecord.checkOutDisplay || formatServerTimeFallback(todayRecord.checkOut)}` : 'Chấm công ra'}
+            <button disabled={!todayRecord || !!todayRecord.checkOut || checkOut.isPending} onClick={() => checkOut.mutate()} className="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20 disabled:opacity-40">
+              {todayRecord?.checkOut ? `${t('timekeeping.checkOut')}: ${todayRecord.checkOutDisplay || formatServerTimeFallback(todayRecord.checkOut)}` : t('timekeeping.checkOut')}
             </button>
           </div>
         </section>
@@ -338,21 +326,21 @@ export default function TimekeepingPage() {
 
       {(!isHr || hrTab === 'attendance') && (
         <>
-          <section className="space-y-4 rounded-2xl border bg-white p-5 shadow-sm">
+          <section className="surface-card space-y-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Calendar size={16} className="text-indigo-600" />
-                <span>Bộ lọc chấm công (theo ngày máy chủ UTC+7)</span>
+              <div className="flex items-center gap-2 text-sm font-bold text-olive-900 dark:text-white">
+                <Calendar size={16} className="text-olive-600 dark:text-olive-300" />
+                <span>{locale === 'en' ? 'Attendance Filters (Server UTC+7)' : 'Bộ lọc chấm công (theo ngày máy chủ UTC+7)'}</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {(
                   [
-                    ['today', 'Hôm nay'],
-                    ['7d', '7 ngày qua'],
-                    ['this_month', 'Tháng này'],
-                    ['last_month', 'Tháng trước'],
-                    ['last_2_months', '2 kỳ gần nhất'],
-                    ['all', 'Tất cả'],
+                    ['today', locale === 'en' ? 'Today' : 'Hôm nay'],
+                    ['7d', locale === 'en' ? 'Last 7d' : '7 ngày qua'],
+                    ['this_month', locale === 'en' ? 'This month' : 'Tháng này'],
+                    ['last_month', locale === 'en' ? 'Last month' : 'Tháng trước'],
+                    ['last_2_months', locale === 'en' ? 'Last 2 periods' : '2 kỳ gần nhất'],
+                    ['all', t('common.all')],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -361,8 +349,8 @@ export default function TimekeepingPage() {
                     onClick={() => applyPreset(key)}
                     className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                       preset === key
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                        ? 'bg-olive-900 text-olive-300 shadow-sm dark:bg-olive-500 dark:text-olive-950'
+                        : 'border border-olive-200 bg-olive-50 text-olive-600 hover:border-olive-300 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-300'
                     }`}
                   >
                     {label}
@@ -372,106 +360,102 @@ export default function TimekeepingPage() {
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-              <label className="text-xs font-medium text-slate-600">
-                Từ ngày
-                <input type="date" value={startDate} onChange={(e) => { setPreset('custom'); setStartDate(e.target.value); }} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm text-slate-900" />
+              <label className="text-xs font-semibold text-olive-500 dark:text-olive-400">
+                {locale === 'en' ? 'From' : 'Từ ngày'}
+                <input type="date" value={startDate} onChange={(e) => { setPreset('custom'); setStartDate(e.target.value); }} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
               </label>
-              <label className="text-xs font-medium text-slate-600">
-                Đến ngày
-                <input type="date" value={endDate} min={startDate || undefined} onChange={(e) => { setPreset('custom'); setEndDate(e.target.value); }} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm text-slate-900" />
+              <label className="text-xs font-semibold text-olive-500 dark:text-olive-400">
+                {locale === 'en' ? 'To' : 'Đến ngày'}
+                <input type="date" value={endDate} min={startDate || undefined} onChange={(e) => { setPreset('custom'); setEndDate(e.target.value); }} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
               </label>
-              <label className="text-xs font-medium text-slate-600">
-                Trạng thái
-                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900">
-                  <option value="">Tất cả trạng thái</option>
-                  <option value="present">Có mặt (đúng giờ)</option>
-                  <option value="late">Đi muộn</option>
+              <label className="text-xs font-semibold text-olive-500 dark:text-olive-400">
+                {t('common.status')}
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm">
+                  <option value="">{t('common.all')}</option>
+                  <option value="present">{t('status.present')}</option>
+                  <option value="late">{t('status.late')}</option>
                 </select>
               </label>
               {isHr && (
-                <label className="text-xs font-medium text-slate-600">
-                  Phòng ban
-                  <select value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900">
-                    <option value="">Tất cả 4 phòng ban</option>
+                <label className="text-xs font-semibold text-olive-500 dark:text-olive-400">
+                  {t('common.department')}
+                  <select value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm">
+                    <option value="">{t('common.all')}</option>
                     {FIXED_DEPARTMENTS.map((dept) => <option key={dept} value={dept}>{dept}</option>)}
                   </select>
                 </label>
               )}
               {isReviewer && (
-                <label className="text-xs font-medium text-slate-600">
-                  Tìm nhân viên
+                <label className="text-xs font-semibold text-olive-500 dark:text-olive-400">
+                  {t('common.search')}
                   <div className="relative mt-1">
-                    <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input type="text" placeholder="Tên hoặc Mã NV…" value={searchText} onChange={(e) => setSearchText(e.target.value)} className="w-full rounded-lg border py-2 pl-8 pr-3 text-sm text-slate-900" />
+                    <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-olive-400" />
+                    <input type="text" placeholder="Name / ID…" value={searchText} onChange={(e) => setSearchText(e.target.value)} className="w-full rounded-xl border py-2 pl-8 pr-3 text-sm" />
                   </div>
                 </label>
               )}
               <div className="flex items-end">
-                <button type="button" onClick={resetFilters} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-                  <RotateCcw size={14} /> Xóa lọc
+                <button type="button" onClick={resetFilters} className="btn-outline-olive w-full">
+                  <RotateCcw size={14} /> {t('common.clearFilter')}
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-3 border-t pt-3 text-xs text-slate-600">
-              <span>Hiển thị: <b className="text-slate-900">{filteredRecords.length}</b> lượt chấm công</span>
+            <div className="flex flex-wrap gap-3 border-t border-olive-100 pt-3 text-xs text-olive-500 tabular-nums dark:border-olive-800 dark:text-olive-400">
+              <span>Total: <b className="text-olive-950 dark:text-white">{filteredRecords.length}</b></span>
               <span>·</span>
-              <span>Có mặt đúng giờ: <b className="text-emerald-700">{presentCount}</b></span>
+              <span>{t('status.present')}: <b className="text-emerald-600 dark:text-emerald-400">{presentCount}</b></span>
               <span>·</span>
-              <span>Đi muộn: <b className="text-amber-700">{lateCount}</b></span>
+              <span>{t('status.late')}: <b className="text-olive-700 dark:text-olive-300">{lateCount}</b></span>
               <span>·</span>
-              <span>Múi giờ chuẩn: <b>Asia/Ho_Chi_Minh (UTC+7)</b></span>
+              <span>TZ: <b>Asia/Ho_Chi_Minh (UTC+7)</b></span>
             </div>
           </section>
 
           {records.isError && (
-            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-rose-50 p-4 text-rose-700">
-              <span>{loadErrorMessage}</span>
-              <button onClick={() => records.refetch()} className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-sm font-semibold">Tải lại</button>
+            <div role="alert" className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+              <span>Unable to load attendance records.</span>
+              <button onClick={() => records.refetch()} className="btn-outline-olive py-1 text-xs">{t('common.reload')}</button>
             </div>
           )}
 
-          <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b p-5">
-              <h2 className="font-semibold">{isHr ? 'Chi tiết chấm công toàn công ty' : isManager ? 'Bảng chấm công phòng ban' : 'Lịch sử chấm công của tôi'}</h2>
-              {(startDate || endDate) && <span className="text-xs text-slate-500">Khoảng lọc: {startDate || '…'} → {endDate || '…'}</span>}
-            </div>
+          <section className="surface-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-slate-500">
+                <thead className="table-head-olive">
                   <tr>
-                    {isReviewer && <th className="p-4">Nhân viên</th>}
-                    {isHr && <th className="p-4">Phòng ban</th>}
-                    <th className="p-4">Ngày</th>
-                    <th className="p-4">Giờ vào (UTC+7)</th>
-                    <th className="p-4">Giờ ra (UTC+7)</th>
-                    <th className="p-4">Tổng giờ</th>
-                    <th className="p-4">Trạng thái</th>
+                    {isReviewer && <th className="p-4">{t('common.employee')}</th>}
+                    {isHr && <th className="p-4">{t('common.department')}</th>}
+                    <th className="p-4">{locale === 'en' ? 'Date' : 'Ngày'}</th>
+                    <th className="p-4">{locale === 'en' ? 'Check-in (UTC+7)' : 'Giờ vào (UTC+7)'}</th>
+                    <th className="p-4">{locale === 'en' ? 'Check-out (UTC+7)' : 'Giờ ra (UTC+7)'}</th>
+                    <th className="p-4">{locale === 'en' ? 'Hours' : 'Tổng giờ'}</th>
+                    <th className="p-4">{t('common.status')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y">
+                <tbody className="divide-y divide-olive-100 dark:divide-olive-800">
                   {attendancePager.items.map((record) => (
-                    <tr key={record.id}>
+                    <tr key={record.id} className="transition-colors hover:bg-olive-50/70 dark:hover:bg-olive-800/40">
                       {isReviewer && (
                         <td className="p-4">
-                          <div className="font-medium">{record.employeeName}</div>
-                          <small className="block text-slate-500">{record.employeeId}</small>
+                          <div className="font-semibold text-olive-950 dark:text-white">{record.employeeName}</div>
+                          <small className="block text-olive-400">{record.employeeId}</small>
                         </td>
                       )}
-                      {isHr && <td className="p-4 text-slate-600">{record.department ?? '—'}</td>}
-                      <td className="p-4">{record.attendanceDateDisplay || formatServerDateFallback(record.attendanceDate)}</td>
-                      <td className="p-4 font-mono">{record.checkInDisplay || formatServerTimeFallback(record.checkIn)}</td>
-                      <td className="p-4 font-mono">{record.checkOutDisplay || (record.checkOut ? formatServerTimeFallback(record.checkOut) : '—')}</td>
-                      <td className="p-4 text-slate-600">{record.workedHours != null ? `${record.workedHours.toFixed(1)}h` : '—'}</td>
+                      {isHr && <td className="p-4 text-olive-500 dark:text-olive-400">{record.department ?? '—'}</td>}
+                      <td className="p-4 tabular-nums">{record.attendanceDateDisplay || formatServerDateFallback(record.attendanceDate)}</td>
+                      <td className="p-4 font-mono tabular-nums">{record.checkInDisplay || formatServerTimeFallback(record.checkIn)}</td>
+                      <td className="p-4 font-mono tabular-nums">{record.checkOutDisplay || (record.checkOut ? formatServerTimeFallback(record.checkOut) : '—')}</td>
+                      <td className="p-4 font-semibold tabular-nums text-olive-700 dark:text-olive-300">{record.workedHours != null ? `${record.workedHours.toFixed(1)}h` : '—'}</td>
                       <td className="p-4">
                         <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                           record.status === 'present'
-                            ? 'bg-emerald-50 text-emerald-700'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
                             : record.status === 'late'
-                              ? 'bg-amber-50 text-amber-800'
-                              : 'bg-slate-100 text-slate-700'
+                              ? 'bg-olive-100 text-olive-800 dark:bg-olive-500/15 dark:text-olive-300'
+                              : 'bg-olive-100 text-olive-600 dark:bg-olive-800 dark:text-olive-300'
                         }`}>
-                          {record.status === 'present' ? 'Có mặt' : record.status === 'late' ? 'Đi muộn' : record.status}
+                          {record.status === 'present' ? t('status.present') : record.status === 'late' ? t('status.late') : record.status}
                         </span>
                       </td>
                     </tr>
@@ -479,10 +463,8 @@ export default function TimekeepingPage() {
                 </tbody>
               </table>
             </div>
-            {records.isLoading && <p className="p-8 text-center text-sm text-slate-500">Đang tải dữ liệu chấm công…</p>}
-            {!records.isLoading && !filteredRecords.length && (
-              <p className="p-8 text-center text-sm text-slate-500">Không có dữ liệu chấm công trong khoảng thời gian đã chọn.</p>
-            )}
+            {records.isLoading && <p className="p-8 text-center text-sm text-olive-400">{t('common.loading')}</p>}
+            {!records.isLoading && !filteredRecords.length && <p className="p-8 text-center text-sm text-olive-400">No attendance records.</p>}
             <Pagination
               currentPage={attendancePager.page}
               totalPages={attendancePager.totalPages}
@@ -492,49 +474,46 @@ export default function TimekeepingPage() {
               endItem={attendancePager.endItem}
               onPageChange={attendancePager.setPage}
               onPageSizeChange={attendancePager.setPageSize}
-              itemLabel="lượt chấm công"
+              itemLabel={t('pagination.attendance')}
             />
           </section>
         </>
       )}
 
       {isHr && hrTab === 'leave' && (
-        <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
-            <div>
-              <h2 className="font-semibold">Báo cáo đơn nghỉ phép toàn công ty (Chỉ xem)</h2>
-              <p className="text-xs text-slate-500">Quản lý phòng ban chịu trách nhiệm phê duyệt đơn nghỉ phép.</p>
-            </div>
-            <select value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} className="rounded-lg border bg-white px-3 py-2 text-sm">
-              <option value="">Tất cả 4 phòng ban</option>
+        <section className="surface-card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-olive-100 p-5 dark:border-olive-700">
+            <h2 className="font-bold text-olive-950 dark:text-white">{t('timekeeping.tabLeave')} ({t('common.viewOnly')})</h2>
+            <select value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} className="rounded-xl border px-3 py-2 text-sm">
+              <option value="">{t('common.all')}</option>
               {FIXED_DEPARTMENTS.map((dept) => <option key={dept} value={dept}>{dept}</option>)}
             </select>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-slate-500">
+              <thead className="table-head-olive">
                 <tr>
-                  <th className="p-4">Nhân viên</th>
-                  <th className="p-4">Phòng ban</th>
-                  <th className="p-4">Loại nghỉ</th>
-                  <th className="p-4">Thời gian</th>
-                  <th className="p-4">Số ngày</th>
-                  <th className="p-4">Lý do</th>
-                  <th className="p-4">Trạng thái</th>
+                  <th className="p-4">{t('common.employee')}</th>
+                  <th className="p-4">{t('common.department')}</th>
+                  <th className="p-4">{locale === 'en' ? 'Type' : 'Loại nghỉ'}</th>
+                  <th className="p-4">{locale === 'en' ? 'Dates' : 'Thời gian'}</th>
+                  <th className="p-4">{locale === 'en' ? 'Days' : 'Số ngày'}</th>
+                  <th className="p-4">{t('common.reason')}</th>
+                  <th className="p-4">{t('common.status')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody className="divide-y divide-olive-100 dark:divide-olive-800">
                 {hrLeavePager.items.map((item) => (
-                  <tr key={item.id}>
-                    <td className="p-4"><b>{item.employeeName || item.employeeId}</b><small className="block text-slate-500">{item.employeeId}</small></td>
+                  <tr key={item.id} className="transition-colors hover:bg-olive-50/70 dark:hover:bg-olive-800/40">
+                    <td className="p-4"><b>{item.employeeName || item.employeeId}</b><small className="block text-olive-400">{item.employeeId}</small></td>
                     <td className="p-4">{item.department ?? '—'}</td>
                     <td className="p-4">{LEAVE_LABELS[item.leaveType] ?? item.leaveType}</td>
-                    <td className="p-4">{formatServerDateFallback(item.startDate)} – {formatServerDateFallback(item.endDate)}</td>
-                    <td className="p-4">{item.leaveDays} ngày</td>
-                    <td className="p-4 text-slate-600">{item.reason}</td>
+                    <td className="p-4 tabular-nums">{formatServerDateFallback(item.startDate)} – {formatServerDateFallback(item.endDate)}</td>
+                    <td className="p-4 tabular-nums">{item.leaveDays}</td>
+                    <td className="p-4 text-olive-500 dark:text-olive-400">{item.reason}</td>
                     <td className="p-4">
                       <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                        item.status === 'approved' ? 'bg-emerald-50 text-emerald-700' : item.status === 'rejected' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'
+                        item.status === 'approved' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' : item.status === 'rejected' ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' : 'bg-olive-100 text-olive-800 dark:bg-olive-500/15 dark:text-olive-300'
                       }`}>
                         {REQUEST_STATUS_LABELS[item.status] ?? item.status}
                       </span>
@@ -544,7 +523,7 @@ export default function TimekeepingPage() {
               </tbody>
             </table>
           </div>
-          {!hrLeaveQuery.isLoading && !(hrLeaveQuery.data?.length) && <p className="p-8 text-center text-sm text-slate-500">Chưa có đơn nghỉ phép nào.</p>}
+          {!hrLeaveQuery.isLoading && !(hrLeaveQuery.data?.length) && <p className="p-8 text-center text-sm text-olive-400">No leave requests.</p>}
           <Pagination
             currentPage={hrLeavePager.page}
             totalPages={hrLeavePager.totalPages}
@@ -554,48 +533,45 @@ export default function TimekeepingPage() {
             endItem={hrLeavePager.endItem}
             onPageChange={hrLeavePager.setPage}
             onPageSizeChange={hrLeavePager.setPageSize}
-            itemLabel="đơn nghỉ phép"
+            itemLabel={t('pagination.leaves')}
           />
         </section>
       )}
 
       {isHr && hrTab === 'overtime' && (
-        <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
-            <div>
-              <h2 className="font-semibold">Báo cáo làm thêm giờ (OT) toàn công ty (Chỉ xem)</h2>
-              <p className="text-xs text-slate-500">Các đơn OT đã được Manager duyệt sẽ tự động tính vào Bảng lương.</p>
-            </div>
-            <select value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} className="rounded-lg border bg-white px-3 py-2 text-sm">
-              <option value="">Tất cả 4 phòng ban</option>
+        <section className="surface-card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-olive-100 p-5 dark:border-olive-700">
+            <h2 className="font-bold text-olive-950 dark:text-white">{t('timekeeping.tabOvertime')} ({t('common.viewOnly')})</h2>
+            <select value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} className="rounded-xl border px-3 py-2 text-sm">
+              <option value="">{t('common.all')}</option>
               {FIXED_DEPARTMENTS.map((dept) => <option key={dept} value={dept}>{dept}</option>)}
             </select>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-slate-500">
+              <thead className="table-head-olive">
                 <tr>
-                  <th className="p-4">Nhân viên</th>
-                  <th className="p-4">Phòng ban</th>
-                  <th className="p-4">Ngày OT</th>
-                  <th className="p-4">Khung giờ</th>
-                  <th className="p-4">Số giờ</th>
-                  <th className="p-4">Lý do</th>
-                  <th className="p-4">Trạng thái</th>
+                  <th className="p-4">{t('common.employee')}</th>
+                  <th className="p-4">{t('common.department')}</th>
+                  <th className="p-4">{locale === 'en' ? 'Date' : 'Ngày OT'}</th>
+                  <th className="p-4">{locale === 'en' ? 'Hours' : 'Khung giờ'}</th>
+                  <th className="p-4">{locale === 'en' ? 'Total' : 'Số giờ'}</th>
+                  <th className="p-4">{t('common.reason')}</th>
+                  <th className="p-4">{t('common.status')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody className="divide-y divide-olive-100 dark:divide-olive-800">
                 {hrOvertimePager.items.map((item) => (
-                  <tr key={item.id}>
-                    <td className="p-4"><b>{item.employeeName}</b><small className="block text-slate-500">{item.employeeId}</small></td>
+                  <tr key={item.id} className="transition-colors hover:bg-olive-50/70 dark:hover:bg-olive-800/40">
+                    <td className="p-4"><b>{item.employeeName}</b><small className="block text-olive-400">{item.employeeId}</small></td>
                     <td className="p-4">{item.department ?? '—'}</td>
-                    <td className="p-4">{formatServerDateFallback(item.workDate)}</td>
-                    <td className="p-4 font-mono">{item.startTime.slice(0, 5)} – {item.endTime.slice(0, 5)}</td>
-                    <td className="p-4 font-semibold">{item.hours}h</td>
-                    <td className="p-4 text-slate-600">{item.reason}</td>
+                    <td className="p-4 tabular-nums">{formatServerDateFallback(item.workDate)}</td>
+                    <td className="p-4 font-mono tabular-nums">{item.startTime.slice(0, 5)} – {item.endTime.slice(0, 5)}</td>
+                    <td className="p-4 font-bold tabular-nums text-olive-700 dark:text-olive-300">{item.hours}h</td>
+                    <td className="p-4 text-olive-500 dark:text-olive-400">{item.reason}</td>
                     <td className="p-4">
                       <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                        item.status === 'approved' ? 'bg-emerald-50 text-emerald-700' : item.status === 'rejected' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'
+                        item.status === 'approved' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' : item.status === 'rejected' ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' : 'bg-olive-100 text-olive-800 dark:bg-olive-500/15 dark:text-olive-300'
                       }`}>
                         {REQUEST_STATUS_LABELS[item.status] ?? item.status}
                       </span>
@@ -605,7 +581,7 @@ export default function TimekeepingPage() {
               </tbody>
             </table>
           </div>
-          {!hrOvertimeQuery.isLoading && !(hrOvertimeQuery.data?.length) && <p className="p-8 text-center text-sm text-slate-500">Chưa có đăng ký làm thêm giờ nào.</p>}
+          {!hrOvertimeQuery.isLoading && !(hrOvertimeQuery.data?.length) && <p className="p-8 text-center text-sm text-olive-400">No overtime requests.</p>}
           <Pagination
             currentPage={hrOvertimePager.page}
             totalPages={hrOvertimePager.totalPages}
@@ -615,7 +591,7 @@ export default function TimekeepingPage() {
             endItem={hrOvertimePager.endItem}
             onPageChange={hrOvertimePager.setPage}
             onPageSizeChange={hrOvertimePager.setPageSize}
-            itemLabel="đăng ký OT"
+            itemLabel={t('pagination.overtime')}
           />
         </section>
       )}

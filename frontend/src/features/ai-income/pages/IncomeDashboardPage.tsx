@@ -19,7 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import { Pagination, usePagination } from '@/components/ui/Pagination';
+import { ThemeLangControls } from '@/components/ui/ThemeLangControls';
 import {
   exportEmployeePredictionsCsv,
   exportModelReportCsv,
@@ -39,52 +41,175 @@ import {
   type TeamMemberInsight,
 } from '../api/aiSalary';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useTranslation } from '@/store/useLocaleStore';
 import { createPayrollProposal, decidePayrollProposal, getPayrollProposals } from '@/features/payroll/api/proposals';
 import { getMyCompensation } from '@/features/payroll/api/getPaySlips';
 import { FIXED_DEPARTMENTS, getMyEmployeeProfile, recordEmployeeAssessment } from '@/features/employees/api/employeeAdmin';
 
 type Role = 'employee' | 'manager' | 'hr';
 const fmt = (n: number) => new Intl.NumberFormat('vi-VN').format(Math.round(n)) + ' ₫';
-const fmtPredicted = (n: number, currency: string, period: string) => {
+const fmtPredicted = (n: number, currency: string, period: string, locale: 'vi' | 'en') => {
   const cur = (currency || 'VND').trim().toUpperCase();
-  const suffix = period ? ` / ${period === 'year' ? 'năm' : period === 'month' ? 'tháng' : period}` : '';
+  const suffix = period
+    ? ` / ${period === 'year' ? (locale === 'en' ? 'yr' : 'năm') : period === 'month' ? (locale === 'en' ? 'mo' : 'tháng') : period}`
+    : '';
   if (cur === 'VND') return new Intl.NumberFormat('vi-VN').format(Math.round(n)) + ' ₫' + suffix;
   if (cur === 'USD') return '$' + new Intl.NumberFormat('en-US').format(Math.round(n)) + suffix;
   return new Intl.NumberFormat('vi-VN').format(Math.round(n)) + (cur ? ` ${cur}` : '') + suffix;
 };
 const masked = '••••••••';
+
 const Tip = ({ children }: { children: string }) => (
-  <span title={children} aria-label={children} className="ml-1 inline-flex cursor-help text-slate-400">
+  <span title={children} aria-label={children} className="ml-1 inline-flex cursor-help text-olive-400">
     <HelpCircle size={14} />
   </span>
 );
+
 const Heading = ({ title, subtitle }: { title: string; subtitle: string }) => (
   <div>
-    <h2 className="text-xl font-bold text-slate-900">{title}</h2>
-    <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
+    <h2 className="text-xl font-bold tracking-tight text-olive-950 dark:text-olive-50">{title}</h2>
+    <p className="mt-1 text-xs leading-5 text-olive-500 dark:text-olive-400 sm:text-sm">{subtitle}</p>
   </div>
 );
+
 const Metric = ({ title, value, caption }: { title: string; value: string; caption: string }) => (
-  <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-    <p className="text-sm text-slate-500">{title}</p>
-    <p className="mt-3 text-2xl font-bold text-slate-900">{value}</p>
-    <p className="mt-1 text-xs text-slate-500">{caption}</p>
+  <article className="surface-card p-5 transition-colors hover:border-olive-400 dark:hover:border-olive-600">
+    <p className="text-xs font-semibold uppercase tracking-wider text-olive-500 dark:text-olive-400">{title}</p>
+    <p className="mt-3 text-2xl font-bold tabular-nums text-olive-950 dark:text-olive-50">{value}</p>
+    <p className="mt-1.5 text-xs text-olive-500 dark:text-olive-400">{caption}</p>
   </article>
 );
 
-function LoginRequiredModal({ onClose }: { onClose: () => void }) {
+/** Semi-circular Olive gauge inspired by Finance Manager Admin Dashboard reference */
+function SemiGauge({ value, max = 100, label, sublabel }: { value: number; max?: number; label: string; sublabel: string }) {
+  const ratio = Math.max(0, Math.min(1, value / Math.max(1, max)));
+  const r = 58;
+  const halfCirc = Math.PI * r;
+  const dashOffset = halfCirc * (1 - ratio);
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="login-required-title" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+    <div className="flex flex-col items-center">
+      <svg viewBox="0 0 150 90" className="w-40" aria-label={label}>
+        <path
+          d="M 17 75 A 58 58 0 0 1 133 75"
+          fill="none"
+          className="stroke-olive-200 dark:stroke-olive-800"
+          strokeWidth="10"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 17 75 A 58 58 0 0 1 133 75"
+          fill="none"
+          className="stroke-olive-700 dark:stroke-olive-400"
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={halfCirc}
+          strokeDashoffset={dashOffset}
+        />
+        <text x="75" y="64" textAnchor="middle" className="fill-olive-950 text-2xl font-bold tabular-nums dark:fill-olive-50">
+          {label}
+        </text>
+        <text x="75" y="81" textAnchor="middle" className="fill-olive-500 text-[10px] font-medium dark:fill-olive-400">
+          {sublabel}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+/** Donut chart + horizontal breakdown bars inspired by Dept Graph in Finance Manager reference */
+function PayEquityDonut({
+  underpaid,
+  inRange,
+  overpaid,
+  totalLabel,
+  centerValue,
+  locale,
+}: {
+  underpaid: number;
+  inRange: number;
+  overpaid: number;
+  totalLabel: string;
+  centerValue: string;
+  locale: 'vi' | 'en';
+}) {
+  const total = Math.max(1, underpaid + inRange + overpaid);
+  const r = 56;
+  const circ = 2 * Math.PI * r;
+  const segs = [
+    { label: 'Underpaid', count: underpaid, pct: Math.round((underpaid / total) * 100), stroke: '#C25E5E', bar: 'bg-rose-500' },
+    { label: locale === 'en' ? 'In Range' : 'Trong dải', count: inRange, pct: Math.round((inRange / total) * 100), stroke: '#505442', bar: 'bg-olive-700 dark:bg-olive-400' },
+    { label: 'Overpaid', count: overpaid, pct: Math.round((overpaid / total) * 100), stroke: '#A6AA93', bar: 'bg-olive-400' },
+  ];
+
+  let acc = 0;
+  return (
+    <div className="grid items-center gap-6 md:grid-cols-12">
+      <div className="flex flex-col items-center md:col-span-5">
+        <svg viewBox="0 0 150 150" className="h-44 w-44">
+          <circle cx="75" cy="75" r={r} fill="none" className="stroke-olive-100 dark:stroke-olive-800" strokeWidth="12" />
+          {segs.map((seg) => {
+            const len = (seg.count / total) * circ;
+            const offset = circ * 0.25 - acc;
+            acc += len;
+            return (
+              <circle
+                key={seg.label}
+                cx="75"
+                cy="75"
+                r={r}
+                fill="none"
+                stroke={seg.stroke}
+                strokeWidth="12"
+                strokeDasharray={`${Math.max(0, len - 2)} ${circ}`}
+                strokeDashoffset={offset}
+              />
+            );
+          })}
+          <text x="75" y="70" textAnchor="middle" className="fill-olive-500 text-[10px] font-medium dark:fill-olive-400">
+            {totalLabel}
+          </text>
+          <text x="75" y="88" textAnchor="middle" className="fill-olive-950 text-sm font-bold tabular-nums dark:fill-olive-50">
+            {centerValue}
+          </text>
+        </svg>
+      </div>
+      <div className="space-y-4 md:col-span-7">
+        {segs.map((seg) => (
+          <div key={seg.label}>
+            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
+              <span className="text-olive-800 dark:text-olive-100">{seg.label} ({seg.count})</span>
+              <span className="tabular-nums text-olive-600 dark:text-olive-300">{seg.pct}%</span>
+            </div>
+            <div className="h-2 rounded-full bg-olive-100 dark:bg-olive-800">
+              <div className={`h-2 rounded-full ${seg.bar}`} style={{ width: `${Math.max(seg.count > 0 ? 4 : 0, seg.pct)}%` }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LoginRequiredModal({ onClose }: { onClose: () => void }) {
+  const { locale } = useTranslation();
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="login-required-title" className="surface-card w-full max-w-md p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
-          <div className="rounded-xl bg-indigo-50 p-3 text-indigo-700"><LockKeyhole size={22} /></div>
-          <button type="button" onClick={onClose} aria-label="Đóng" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
+          <div className="rounded-xl bg-olive-100 p-3 text-olive-700 dark:bg-olive-800 dark:text-olive-200"><LockKeyhole size={22} /></div>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-2 text-olive-400 hover:bg-olive-100 dark:hover:bg-olive-800"><X size={18} /></button>
         </div>
-        <h2 id="login-required-title" className="mt-4 text-xl font-bold text-slate-900">Đăng nhập để tiếp tục</h2>
-        <p className="mt-2 text-sm leading-6 text-slate-600">Tính năng này chỉ dành cho người dùng được phân quyền. Đăng nhập để xem dữ liệu phù hợp với vai trò của bạn.</p>
+        <h2 id="login-required-title" className="mt-4 text-xl font-bold text-olive-950 dark:text-olive-50">
+          {locale === 'en' ? 'Sign in to continue' : 'Đăng nhập để tiếp tục'}
+        </h2>
+        <p className="mt-2 text-sm leading-6 text-olive-500 dark:text-olive-400">
+          {locale === 'en'
+            ? 'This workspace requires an authorized account. Sign in to view data tailored to your role.'
+            : 'Tính năng này chỉ dành cho người dùng được phân quyền. Đăng nhập để xem dữ liệu phù hợp với vai trò của bạn.'}
+        </p>
         <div className="mt-6 flex justify-end gap-3">
-          <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm font-semibold text-slate-700">Để sau</button>
-          <a href="/login" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">Đăng nhập</a>
+          <button type="button" onClick={onClose} className="btn-outline-olive">{locale === 'en' ? 'Later' : 'Để sau'}</button>
+          <a href="/login" className="btn-olive">{locale === 'en' ? 'Sign In' : 'Đăng nhập'}</a>
         </div>
       </section>
     </div>
@@ -99,6 +224,7 @@ const FALLBACK_TITLES_BY_DEPARTMENT: Record<string, string[]> = {
 };
 
 function Employee() {
+  const { t, locale } = useTranslation();
   const [selectedDepartment, setSelectedDepartment] = useState<string>('Engineering');
   const [form, setForm] = useState<SalaryPredictionInput>({
     age: 29,
@@ -186,16 +312,15 @@ function Employee() {
 
   if (!isEmployee) {
     return (
-      <section className="rounded-3xl border border-indigo-100 bg-white p-8 shadow-sm sm:p-12">
-        <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">Employee portal</p>
-        <h2 className="mt-3 text-3xl font-bold text-slate-900">Chào bạn</h2>
-        <p className="mt-3 max-w-2xl text-slate-600">Đăng nhập bằng tài khoản nhân viên để xem phiếu lương và dự báo thu nhập cá nhân.</p>
-        <a href="/login" className="mt-6 inline-flex rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white">Đăng nhập</a>
+      <section className="surface-card p-8 sm:p-12">
+        <p className="text-xs font-bold uppercase tracking-widest text-olive-600 dark:text-olive-400">Employee portal</p>
+        <h2 className="mt-3 text-3xl font-bold text-olive-950 dark:text-olive-50">{locale === 'en' ? 'Welcome' : 'Chào bạn'}</h2>
+        <a href="/login" className="btn-olive mt-6">{t('login.submitBtn')}</a>
       </section>
     );
   }
-  if (compensationQuery.isLoading) return <p role="status" className="rounded-2xl border bg-white p-6 text-sm text-slate-600">Đang tải thông tin nhân sự và lương của bạn…</p>;
-  if (compensationQuery.isError || !compensationQuery.data) return <p role="alert" className="rounded-2xl border bg-rose-50 p-6 text-sm text-rose-700">Không tải được thông tin tổng quan. Hãy tải lại trang hoặc kiểm tra backend.</p>;
+  if (compensationQuery.isLoading) return <p role="status" className="surface-card p-6 text-sm text-olive-500">{t('common.loading')}</p>;
+  if (compensationQuery.isError || !compensationQuery.data) return <p role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">{locale === 'en' ? 'Unable to load overview.' : 'Không tải được thông tin tổng quan.'}</p>;
 
   const compensation = compensationQuery.data;
   const paySlip = compensation.latestPayslip;
@@ -244,48 +369,65 @@ function Employee() {
   };
 
   const errorDetail = (aiPrediction.error as { response?: { data?: { detail?: string } } } | null)?.response?.data?.detail;
+  const kpiVal = profileQuery.data?.kpiScore ?? 85;
 
   return (
     <div className="space-y-6">
-      <section className="rounded-3xl bg-gradient-to-br from-slate-950 via-indigo-950 to-indigo-800 p-8 text-white shadow-xl">
-        <div className="text-xs font-semibold uppercase tracking-widest text-indigo-200">Cổng thông tin nhân viên · AI Salary Microservice</div>
-        <h2 className="mt-4 text-3xl font-bold">Chào {compensation.employeeName}</h2>
-        <p className="mt-2 text-indigo-100">{compensation.title} · {compensation.department}</p>
-        <div className="mt-8 grid gap-6 sm:grid-cols-3">
-          <div>
-            <p className="text-xs text-indigo-200">{paySlip ? 'Tổng thu nhập kỳ gần nhất' : 'Lương cơ bản theo hồ sơ'}</p>
-            <p className="mt-2 text-2xl font-bold">{fmt(base)}<small className="text-sm font-normal"> / tháng</small></p>
+      {/* Top Bento Row (Finance Manager Admin Dashboard style) */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        <section className="surface-card flex flex-wrap items-center justify-between gap-6 p-6 lg:col-span-8">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold uppercase tracking-widest text-olive-500 dark:text-olive-400">{t('dash.empPortal')}</p>
+            <h2 className="mt-2 text-2xl font-bold tracking-tight text-olive-950 dark:text-olive-50">{t('dash.empGreeting', { name: compensation.employeeName })}</h2>
+            <p className="mt-1 text-sm text-olive-500 dark:text-olive-400">{compensation.title} · <b className="text-olive-700 dark:text-olive-200">{compensation.department}</b></p>
+            <div className="mt-5 grid grid-cols-2 gap-4 border-t border-olive-100 pt-4 dark:border-olive-800">
+              <div>
+                <p className="text-xs text-olive-500 dark:text-olive-400">{paySlip ? t('dash.empLatestGross') : t('dash.empBaseSalary')}</p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-olive-950 dark:text-olive-50">{fmt(base)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-olive-500 dark:text-olive-400">{t('dash.empPayPeriod')}</p>
+                <p className="mt-1 text-lg font-bold text-olive-800 dark:text-olive-200">{paySlip?.payPeriodName || t('dash.empNoSlip')}</p>
+              </div>
+            </div>
           </div>
-          <div>
-            <p className="text-xs text-indigo-200">Kỳ lương</p>
-            <p className="mt-2 text-2xl font-bold">{paySlip?.payPeriodName || 'Chưa có phiếu lương'}</p>
+          <div className="shrink-0">
+            <SemiGauge value={kpiVal} max={100} label={String(Math.round(kpiVal))} sublabel="KPI / 100" />
           </div>
-          <p className="flex items-center gap-2 text-sm text-indigo-100"><ShieldCheck size={18} /> Mức lương chỉ thay đổi sau khi được phê duyệt.</p>
-        </div>
-      </section>
-
-      {!paySlip && (
-        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-950">
-          Bạn đang xem lương cơ bản trong hồ sơ. Phiếu lương và số tiền thực nhận sẽ hiện sau khi HR tính kỳ lương. <Link to="/my-pay-slip" className="font-semibold underline">Xem thông tin lương</Link>
         </section>
-      )}
-      {!metadataQuery.isLoading && !modelReady && (
-        <section role="status" className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
-          <AlertTriangle className="mt-0.5 shrink-0 text-amber-600" size={18} />
+
+        <section className="surface-card flex flex-col justify-between p-6 lg:col-span-4">
           <div>
-            <p className="font-semibold">{meta?.serviceAvailable ? 'Mô hình ML (19 đặc trưng) chưa được huấn luyện' : 'Không kết nối được tới ML Service'}</p>
-            <p className="mt-1 text-xs leading-5 text-amber-900">
-              {meta?.message || 'Đặt file Salary_Data.csv thật vào ml_service/archive/ và chạy `python run_pipeline.py` trong container ml_service, sau đó nạp lại mô hình.'}
+            <h3 className="text-base font-bold text-olive-950 dark:text-olive-50">
+              {locale === 'en' ? 'Compensation Governance' : 'Chính sách minh bạch'}
+            </h3>
+            <p className="mt-2 text-xs leading-6 text-olive-500 dark:text-olive-400">
+              {locale === 'en'
+                ? 'AI benchmarks are reference ranges built from 19 features. All adjustments require formal Manager & HR approval.'
+                : 'Mức lương AI là khung tham chiếu từ 19 đặc trưng. Mọi điều chỉnh thu nhập chỉ có hiệu lực sau khi Quản lý và HR phê duyệt.'}
             </p>
+          </div>
+          <Link to="/my-pay-slip" className="mt-4 inline-flex items-center text-xs font-bold text-olive-700 underline hover:text-olive-900 dark:text-olive-300">
+            {t('nav.myPayslip')} →
+          </Link>
+        </section>
+      </div>
+
+      {!metadataQuery.isLoading && !modelReady && (
+        <section role="status" className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 shrink-0" size={18} />
+          <div>
+            <p className="font-semibold">{meta?.serviceAvailable ? 'ML Model not trained yet' : 'ML Service unreachable'}</p>
+            <p className="mt-1 text-xs opacity-90">{meta?.message}</p>
           </div>
         </section>
       )}
 
       <div className="grid gap-6 xl:grid-cols-2">
-        <section className="rounded-2xl border bg-white p-6 shadow-sm">
+        <section className="surface-card p-6">
           <div className="flex items-center justify-between">
-            <Heading title="Yếu tố ảnh hưởng thu nhập (SHAP)" subtitle="Đóng góp thực tế gom nhóm về 19 trường gốc trên thang log1p(Salary)." />
-            <BarChart3 className="text-indigo-600" />
+            <Heading title={t('dash.empShapTitle')} subtitle={t('dash.empShapSub')} />
+            <BarChart3 className="text-olive-600 dark:text-olive-400" />
           </div>
           {topContributions.length > 0 ? (
             <div className="mt-6 space-y-4">
@@ -295,79 +437,91 @@ function Employee() {
                 return (
                   <div key={item.field}>
                     <div className="mb-1.5 flex justify-between text-sm">
-                      <span>{item.feature}<Tip>{item.explanation}</Tip></span>
-                      <strong className={positive ? 'text-emerald-700' : 'text-rose-700'}>
+                      <span className="font-medium text-olive-800 dark:text-olive-100">{item.feature}<Tip>{item.explanation}</Tip></span>
+                      <strong className={`tabular-nums ${positive ? 'text-olive-700 dark:text-olive-300' : 'text-rose-600 dark:text-rose-400'}`}>
                         {positive ? '+' : ''}{item.percentImpact.toFixed(1)}%
                       </strong>
                     </div>
-                    <div className="h-2 rounded-full bg-slate-100">
-                      <div className={`h-2 rounded-full ${positive ? 'bg-emerald-500' : 'bg-rose-500'}`} style={{ width: `${width}%` }} />
+                    <div className="h-2 rounded-full bg-olive-100 dark:bg-olive-800">
+                      <div className={`h-2 rounded-full ${positive ? 'bg-olive-700 dark:bg-olive-400' : 'bg-rose-500'}`} style={{ width: `${width}%` }} />
                     </div>
                   </div>
                 );
               })}
-              <p className="mt-4 text-xs text-slate-500">
-                Phương pháp: <b>{aiPrediction.data?.explanationMethod}</b>. Giá trị % là xấp xỉ từ SHAP trên thang log1p(Salary).
+              <p className="mt-4 text-xs text-olive-400">
+                {locale === 'en' ? 'Method:' : 'Phương pháp:'} <b className="text-olive-700 dark:text-olive-200">{aiPrediction.data?.explanationMethod}</b>
               </p>
             </div>
           ) : (
-            <div className="mt-6 rounded-xl bg-slate-50 p-6 text-sm text-slate-600">
+            <div className="mt-6 rounded-xl border border-dashed border-olive-200 bg-olive-50/70 p-6 text-sm text-olive-500 dark:border-olive-700 dark:bg-olive-950/40 dark:text-olive-400">
               {modelReady
-                ? 'Chạy dự báo ở bảng bên phải để xem phân tích SHAP thực tế cho hồ sơ 19 đặc trưng của bạn.'
-                : 'Biểu đồ SHAP thực tế sẽ hiển thị ngay sau khi mô hình được huấn luyện từ Salary_Data.csv.'}
+                ? (locale === 'en' ? 'Run a prediction on the right to inspect real SHAP feature attributions.' : 'Chạy dự báo ở bảng bên phải để xem phân tích SHAP thực tế cho hồ sơ 19 đặc trưng của bạn.')
+                : (locale === 'en' ? 'SHAP breakdown appears once the ML model is loaded.' : 'Biểu đồ SHAP thực tế sẽ hiển thị ngay sau khi mô hình được nạp.')}
             </div>
           )}
         </section>
 
-        <section className="rounded-2xl border bg-white p-6 shadow-sm">
+        <section className="surface-card p-6">
           <div className="flex items-center justify-between">
-            <Heading title="Dự báo lương AI (19 đặc trưng · VNĐ)" subtitle={modelReady ? `Mô hình ${meta?.modelType} · Quy đổi ${new Intl.NumberFormat('vi-VN').format(meta?.usdToVndRate ?? 26000)} ₫/USD × hệ số thị trường VN ${meta?.marketFactor ?? 0.2}.` : 'Chờ huấn luyện mô hình từ dữ liệu thật.'} />
-            <SlidersHorizontal className="text-indigo-600" />
+            <Heading
+              title={t('dash.empPredictTitle')}
+              subtitle={modelReady ? `${meta?.modelType} · ${new Intl.NumberFormat('vi-VN').format(meta?.usdToVndRate ?? 26000)} ₫/USD × VN ${meta?.marketFactor ?? 0.2}` : 'Waiting for ML model.'}
+            />
+            <SlidersHorizontal className="text-olive-600 dark:text-olive-400" />
           </div>
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <label className="block text-sm">
-              <span className="text-slate-700">Phòng ban (lọc chức danh)</span>
-              <select disabled={!modelReady} value={selectedDepartment} onChange={(e) => handleDepartmentChange(e.target.value)} className="mt-1.5 block w-full rounded-lg border px-3 py-2 text-sm disabled:bg-slate-50">
+              <span className="font-medium text-olive-700 dark:text-olive-200">{t('dash.empDeptFilter')}</span>
+              <select disabled={!modelReady} value={selectedDepartment} onChange={(e) => handleDepartmentChange(e.target.value)} className="mt-1.5 block w-full rounded-xl border px-3 py-2 text-sm disabled:opacity-60">
                 {FIXED_DEPARTMENTS.map((dept) => <option key={dept} value={dept}>{dept}</option>)}
               </select>
             </label>
             <label className="block text-sm">
-              <span className="text-slate-700">Chức danh theo phòng ban</span>
-              <select disabled={!modelReady} value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} className="mt-1.5 block w-full rounded-lg border px-3 py-2 text-sm disabled:bg-slate-50">
+              <span className="font-medium text-olive-700 dark:text-olive-200">{t('dash.empJobTitle')}</span>
+              <select disabled={!modelReady} value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} className="mt-1.5 block w-full rounded-xl border px-3 py-2 text-sm disabled:opacity-60">
                 {departmentJobTitles.map((title) => <option key={title} value={title}>{title}</option>)}
               </select>
               {derivedFamily && (
-                <span className="mt-1 block text-xs text-slate-500">Nhóm nghề: <b>{derivedFamily}</b> · Cấp bậc ML: <b>{derivedSeniority ?? '—'}</b></span>
+                <span className="mt-1 block text-xs text-olive-400">
+                  Family: <b className="text-olive-700 dark:text-olive-200">{derivedFamily}</b> · Seniority: <b className="text-olive-700 dark:text-olive-200">{derivedSeniority ?? '—'}</b>
+                </span>
               )}
             </label>
             <label className="block text-sm">
-              <span className="text-slate-700">Trình độ học vấn</span>
-              <select disabled={!modelReady} value={form.educationLevel} onChange={(e) => setForm({ ...form, educationLevel: e.target.value })} className="mt-1.5 block w-full rounded-lg border px-3 py-2 text-sm disabled:bg-slate-50">
+              <span className="font-medium text-olive-700 dark:text-olive-200">{t('dash.empEducation')}</span>
+              <select disabled={!modelReady} value={form.educationLevel} onChange={(e) => setForm({ ...form, educationLevel: e.target.value })} className="mt-1.5 block w-full rounded-xl border px-3 py-2 text-sm disabled:opacity-60">
                 {(meta?.categories['Education Level'] ?? ['High School', "Bachelor's", "Master's", 'PhD']).map((edu) => <option key={edu} value={edu}>{edu}</option>)}
               </select>
             </label>
             <label className="block text-sm">
-              <span className="text-slate-700">Giới tính</span>
-              <select disabled={!modelReady} value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })} className="mt-1.5 block w-full rounded-lg border px-3 py-2 text-sm disabled:bg-slate-50">
+              <span className="font-medium text-olive-700 dark:text-olive-200">{t('dash.empGender')}</span>
+              <select disabled={!modelReady} value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })} className="mt-1.5 block w-full rounded-xl border px-3 py-2 text-sm disabled:opacity-60">
                 {(meta?.categories['Gender'] ?? ['Male', 'Female']).map((g) => <option key={g} value={g}>{g}</option>)}
               </select>
             </label>
             <label className="block text-sm sm:col-span-2">
-              <span className="text-slate-700">Tuổi <b className="float-right text-indigo-700">{form.age}</b></span>
-              <input disabled={!modelReady} type="range" min="18" max="65" value={form.age} onChange={(e) => updateNumeric('age', +e.target.value)} className="mt-3 w-full accent-indigo-600" />
+              <span className="font-medium text-olive-700 dark:text-olive-200">
+                {t('dash.empAge')} <b className="float-right tabular-nums text-olive-700 dark:text-olive-300">{form.age}</b>
+              </span>
+              <input disabled={!modelReady} type="range" min="18" max="65" value={form.age} onChange={(e) => updateNumeric('age', +e.target.value)} className="mt-3 w-full accent-olive-700 dark:accent-olive-400" />
             </label>
             <label className="block text-sm sm:col-span-2">
-              <span className="text-slate-700">Số năm kinh nghiệm <b className="float-right text-indigo-700">{form.yearsOfExperience} năm (Bắt đầu đi làm: {derivedStartAge} tuổi · tối thiểu 18)</b></span>
-              <input disabled={!modelReady} type="range" min="0" max={maxYearsExp} step="0.5" value={Math.min(form.yearsOfExperience, maxYearsExp)} onChange={(e) => updateNumeric('yearsOfExperience', +e.target.value)} className="mt-2 w-full accent-indigo-600" />
+              <span className="font-medium text-olive-700 dark:text-olive-200">
+                {t('dash.empExperience')}{' '}
+                <b className="float-right tabular-nums text-olive-700 dark:text-olive-300">
+                  {form.yearsOfExperience} {locale === 'en' ? `yrs (Start age: ${derivedStartAge})` : `năm (Bắt đầu: ${derivedStartAge} tuổi · ≥18)`}
+                </b>
+              </span>
+              <input disabled={!modelReady} type="range" min="0" max={maxYearsExp} step="0.5" value={Math.min(form.yearsOfExperience, maxYearsExp)} onChange={(e) => updateNumeric('yearsOfExperience', +e.target.value)} className="mt-2 w-full accent-olive-700 dark:accent-olive-400" />
             </label>
           </div>
 
-          <details className="mt-4 rounded-xl border border-slate-200 p-3.5 text-sm">
-            <summary className="cursor-pointer font-medium text-slate-700">Tùy chọn nâng cao (10 trường bối cảnh — đã điền mặc định)</summary>
+          <details className="mt-4 rounded-xl border border-olive-200 p-3.5 text-sm dark:border-olive-700">
+            <summary className="cursor-pointer font-semibold text-olive-700 dark:text-olive-200">{t('dash.empAdvancedToggle')}</summary>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <label className="block text-xs"><span>Giờ làm / tuần ({form.simAvgHoursPerWeek}h)</span><input disabled={!modelReady} type="number" min="0" max="168" value={form.simAvgHoursPerWeek} onChange={(e) => updateNumeric('simAvgHoursPerWeek', +e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></label>
               <label className="block text-xs"><span>Số dự án hoàn thành</span><input disabled={!modelReady} type="number" min="0" max="500" value={form.simProjectsCompleted} onChange={(e) => updateNumeric('simProjectsCompleted', +e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></label>
-              <label className="block text-xs"><span>Thâm niên tại công ty (≤ {form.yearsOfExperience} năm)</span><input disabled={!modelReady} type="number" min="0" max={form.yearsOfExperience} step="0.5" value={form.simYearsAtCompany} onChange={(e) => updateNumeric('simYearsAtCompany', Math.min(+e.target.value, form.yearsOfExperience))} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></label>
+              <label className="block text-xs"><span>Thâm niên tại công ty (≤ {form.yearsOfExperience})</span><input disabled={!modelReady} type="number" min="0" max={form.yearsOfExperience} step="0.5" value={form.simYearsAtCompany} onChange={(e) => updateNumeric('simYearsAtCompany', Math.min(+e.target.value, form.yearsOfExperience))} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></label>
               <label className="block text-xs"><span>Số lần đổi việc</span><input disabled={!modelReady} type="number" min="0" max="50" value={form.simNumJobChanges} onChange={(e) => updateNumeric('simNumJobChanges', +e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></label>
               <label className="block text-xs"><span>Ngày vắng mặt / tháng</span><input disabled={!modelReady} type="number" min="0" max="31" step="0.5" value={form.simAbsenceDaysPerMonth} onChange={(e) => updateNumeric('simAbsenceDaysPerMonth', +e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></label>
               <label className="block text-xs"><span>Mức chi phí địa phương (1–3)</span><select disabled={!modelReady} value={form.simLocationCostLevel} onChange={(e) => updateNumeric('simLocationCostLevel', +e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5"><option value={1}>1 — Thấp</option><option value={2}>2 — Trung bình</option><option value={3}>3 — Cao</option></select></label>
@@ -387,44 +541,52 @@ function Employee() {
               seniorityLevel: derivedSeniority,
               currentSalary: base > 0 ? base : undefined,
             })}
-            className="mt-4 w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn-olive mt-4 w-full"
           >
-            {aiPrediction.isPending ? 'Đang gọi ML Service…' : 'Lấy dự báo từ ML Service'}
+            <Sparkles size={15} />
+            {aiPrediction.isPending ? t('dash.empRunningPredict') : t('dash.empRunPredict')}
           </button>
 
-          {aiPrediction.isError && <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-xs text-rose-700">{errorDetail || 'Không thể lấy dự báo từ backend / ML service.'}</p>}
+          {aiPrediction.isError && <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">{errorDetail || 'ML Service error.'}</p>}
 
           {aiPrediction.data && (
-            <div aria-live="polite" className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-xs">
-              <p className="font-semibold text-indigo-900">Ước tính từ ML Service ({aiPrediction.data.modelVersion})</p>
-              <p className="mt-1.5 text-xl font-bold text-indigo-950">
-                {fmtPredicted(aiPrediction.data.medianSalary, aiPrediction.data.currency, aiPrediction.data.salaryPeriod)}
+            <div aria-live="polite" className="olive-spotlight mt-4 p-4 text-xs">
+              <p className="font-semibold text-olive-200">ML Estimate ({aiPrediction.data.modelVersion})</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-white">
+                {fmtPredicted(aiPrediction.data.medianSalary, aiPrediction.data.currency, aiPrediction.data.salaryPeriod, locale)}
               </p>
-              <p className="mt-1 text-indigo-800">
-                Khoảng tham chiếu: {fmtPredicted(aiPrediction.data.minSalary, aiPrediction.data.currency, aiPrediction.data.salaryPeriod)} – {fmtPredicted(aiPrediction.data.maxSalary, aiPrediction.data.currency, aiPrediction.data.salaryPeriod)}
+              <p className="mt-1 text-olive-200 tabular-nums">
+                Range: <b className="text-white">{fmtPredicted(aiPrediction.data.minSalary, aiPrediction.data.currency, aiPrediction.data.salaryPeriod, locale)} – {fmtPredicted(aiPrediction.data.maxSalary, aiPrediction.data.currency, aiPrediction.data.salaryPeriod, locale)}</b>
               </p>
               {aiPrediction.data.annualMedianVnd > 0 && (
-                <p className="mt-1 text-slate-700">
-                  Quy đổi năm: <b>{fmt(aiPrediction.data.annualMedianVnd)} / năm</b> (gốc mô hình: ${new Intl.NumberFormat('en-US').format(Math.round(aiPrediction.data.rawMedianUsd))}, tỷ giá {new Intl.NumberFormat('vi-VN').format(aiPrediction.data.usdToVndRate)} ₫/USD)
+                <p className="mt-1 text-olive-300 tabular-nums">
+                  Annualized: <b className="text-white">{fmt(aiPrediction.data.annualMedianVnd)} {t('common.yearSuffix')}</b>
                 </p>
               )}
-              <p className="mt-2 text-slate-600">{aiPrediction.data.disclaimer}</p>
+              <p className="mt-2 text-olive-300">{aiPrediction.data.disclaimer}</p>
             </div>
           )}
         </section>
       </div>
 
-      <section className="rounded-2xl border bg-white p-6 shadow-sm">
+      <section className="surface-card p-6">
         <div className="flex items-center justify-between">
-          <Heading title="Lộ trình phát triển gợi ý" subtitle="Ưu tiên học tập để phát triển kỹ năng và cơ hội nghề nghiệp." />
-          <GraduationCap className="text-indigo-600" />
+          <Heading
+            title={locale === 'en' ? 'Suggested Growth Path' : 'Lộ trình phát triển gợi ý'}
+            subtitle={locale === 'en' ? 'Priority competencies to elevate impact and compensation band.' : 'Ưu tiên học tập để phát triển kỹ năng và cơ hội nghề nghiệp.'}
+          />
+          <GraduationCap className="text-olive-600 dark:text-olive-400" />
         </div>
         <div className="mt-5 grid gap-3 md:grid-cols-3">
-          {[['Chứng chỉ PMP', 'Quản lý dự án · 8 tuần', 'Tác động dự kiến: cao'], ['Cloud architecture', 'Thiết kế hệ thống · 6 tuần', 'Tác động dự kiến: cao'], ['Mentoring', 'Năng lực dẫn dắt · 4 tuần', 'Tác động dự kiến: vừa']].map(([title, detail, impact]) => (
-            <article key={title} className="rounded-xl border p-4">
-              <h3 className="font-semibold">{title}</h3>
-              <p className="mt-1 text-sm text-slate-500">{detail}</p>
-              <p className="mt-3 text-xs font-semibold text-emerald-700">{impact}</p>
+          {[
+            ['Chứng chỉ PMP / Delivery', 'Quản lý dự án · 8 tuần', locale === 'en' ? 'Expected impact: High' : 'Tác động dự kiến: cao'],
+            ['Cloud Architecture', 'Thiết kế hệ thống · 6 tuần', locale === 'en' ? 'Expected impact: High' : 'Tác động dự kiến: cao'],
+            ['Technical Mentoring', 'Năng lực dẫn dắt · 4 tuần', locale === 'en' ? 'Expected impact: Medium' : 'Tác động dự kiến: vừa'],
+          ].map(([title, detail, impact]) => (
+            <article key={title} className="rounded-xl border border-olive-200/80 p-4 transition hover:border-olive-400 dark:border-olive-700">
+              <h3 className="font-bold text-olive-950 dark:text-olive-50">{title}</h3>
+              <p className="mt-1 text-xs text-olive-500 dark:text-olive-400">{detail}</p>
+              <p className="mt-3 text-xs font-semibold text-olive-700 dark:text-olive-300">{impact}</p>
             </article>
           ))}
         </div>
@@ -454,6 +616,7 @@ function buildSparklinePath(values: number[]): string {
 }
 
 function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireLogin: () => void }) {
+  const { t, locale } = useTranslation();
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [level, setLevel] = useState<string>('Tất cả');
@@ -480,36 +643,33 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
       queryClient.setQueryData(['ai-salary', 'team-insights'], res.insights);
       setErrorMessage('');
       setMessage(
-        `Đã chạy dự đoán AI cho ${res.predictedCount}/${res.totalTeamMembers} thành viên phòng ${res.insights.department}`
-        + (res.failedCount > 0 ? ` (${res.failedCount} hồ sơ lỗi dữ liệu).` : '.'),
+        locale === 'en'
+          ? `AI predictions completed for ${res.predictedCount}/${res.totalTeamMembers} members in ${res.insights.department}.`
+          : `Đã chạy dự đoán AI cho ${res.predictedCount}/${res.totalTeamMembers} thành viên phòng ${res.insights.department}.`,
       );
     },
     onError: (err) => {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setMessage('');
-      setErrorMessage(detail || 'Không thể chạy dự đoán AI cho nhóm. Kiểm tra ML Service đã nạp mô hình chưa.');
+      setErrorMessage(detail || 'Unable to run team AI predictions.');
     },
   });
 
   const runSingleAiMutation = useMutation({
     mutationFn: predictEmployeeSalary,
-    onMutate: (employeeId) => {
-      setPredictingEmployeeId(employeeId);
-    },
+    onMutate: (employeeId) => setPredictingEmployeeId(employeeId),
     onSuccess: async (res) => {
       setAiDetail(res);
       setErrorMessage('');
-      setMessage(`Đã cập nhật dự đoán AI cho ${res.employeeName}.`);
+      setMessage(locale === 'en' ? `Updated AI prediction for ${res.employeeName}.` : `Đã cập nhật dự đoán AI cho ${res.employeeName}.`);
       await queryClient.invalidateQueries({ queryKey: ['ai-salary', 'team-insights'] });
     },
     onError: (err) => {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setMessage('');
-      setErrorMessage(detail || 'Không thể dự đoán AI cho nhân viên này.');
+      setErrorMessage(detail || 'Unable to predict salary.');
     },
-    onSettled: () => {
-      setPredictingEmployeeId(null);
-    },
+    onSettled: () => setPredictingEmployeeId(null),
   });
 
   const submitProposal = useMutation({
@@ -518,14 +678,14 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
       setProposalTarget(null);
       setProposalReason('');
       setErrorMessage('');
-      setMessage('Đã gửi đề xuất điều chỉnh lương sang hàng đợi phê duyệt của HR.');
+      setMessage(locale === 'en' ? 'Compensation proposal submitted to HR.' : 'Đã gửi đề xuất điều chỉnh lương sang HR.');
       await queryClient.invalidateQueries({ queryKey: ['ai-salary', 'team-insights'] });
       await queryClient.invalidateQueries({ queryKey: ['payroll', 'proposals'] });
     },
     onError: (err) => {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setMessage('');
-      setErrorMessage(detail || 'Không gửi được đề xuất điều chỉnh lương.');
+      setErrorMessage(detail || 'Unable to submit proposal.');
     },
   });
 
@@ -536,13 +696,13 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
       setAssessTarget(null);
       setAssessNotes('');
       setErrorMessage('');
-      setMessage('Đã lưu kết quả đánh giá KPI và điểm năng lực cho nhân viên.');
+      setMessage(locale === 'en' ? 'KPI assessment saved.' : 'Đã lưu kết quả đánh giá KPI.');
       await queryClient.invalidateQueries({ queryKey: ['ai-salary', 'team-insights'] });
     },
     onError: (err) => {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setMessage('');
-      setErrorMessage(detail || 'Không lưu được đánh giá hiệu suất.');
+      setErrorMessage(detail || 'Unable to save assessment.');
     },
   });
 
@@ -552,21 +712,15 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
 
   if (!isManager) {
     return (
-      <section className="rounded-3xl border border-indigo-100 bg-white p-8 shadow-sm sm:p-12">
-        <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">Manager dashboard</p>
-        <h2 className="mt-3 text-3xl font-bold text-slate-900">Quản lý phòng ban &amp; công bằng thu nhập</h2>
-        <p className="mt-3 max-w-2xl text-slate-600">Đăng nhập bằng tài khoản Quản lý để xem nhân sự trực thuộc phòng ban, duyệt nghỉ phép/OT, đánh giá KPI và gửi đề xuất điều chỉnh lương tới HR.</p>
-        <button type="button" onClick={onRequireLogin} className="mt-6 inline-flex rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white">Đăng nhập</button>
+      <section className="surface-card p-8 sm:p-12">
+        <p className="text-xs font-bold uppercase tracking-widest text-olive-600 dark:text-olive-400">Manager dashboard</p>
+        <h2 className="mt-3 text-3xl font-bold text-olive-950 dark:text-olive-50">{locale === 'en' ? 'Department & Pay Equity' : 'Quản lý phòng ban & công bằng thu nhập'}</h2>
+        <button type="button" onClick={onRequireLogin} className="btn-olive mt-6">{t('login.submitBtn')}</button>
       </section>
     );
   }
-
-  if (teamQuery.isLoading) {
-    return <p role="status" className="rounded-2xl border bg-white p-6 text-sm text-slate-600">Đang tải dữ liệu phòng ban của bạn…</p>;
-  }
-  if (teamQuery.isError || !insights) {
-    return <p role="alert" className="rounded-2xl border bg-rose-50 p-6 text-sm text-rose-700">Không tải được dữ liệu nhóm. Kiểm tra tài khoản Manager đã được liên kết hồ sơ phòng ban chưa.</p>;
-  }
+  if (teamQuery.isLoading) return <p role="status" className="surface-card p-6 text-sm text-olive-500">{t('common.loading')}</p>;
+  if (teamQuery.isError || !insights) return <p role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">Unable to load department team data.</p>;
 
   const levelRows = level === 'Tất cả' ? members : members.filter((m) => m.level === level);
   const totalPendingRequests = insights.pendingLeaveCount + insights.pendingOvertimeCount;
@@ -575,147 +729,162 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Manager · Phòng ban {insights.department}</p>
+          <p className="text-xs font-bold uppercase tracking-widest text-olive-600 dark:text-olive-400">
+            {t('dash.mgrDeptLabel', { dept: insights.department })}
+          </p>
           <Heading
-            title={`Hiệu suất & công bằng thu nhập — ${insights.department}`}
-            subtitle={`Trưởng phòng phụ trách: ${insights.managerName} · Dữ liệu thời gian thực của toàn bộ nhân sự trong phòng ban.`}
+            title={t('dash.mgrTitle', { dept: insights.department })}
+            subtitle={`${locale === 'en' ? 'Department Lead' : 'Trưởng phòng phụ trách'}: ${insights.managerName}`}
           />
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={!members.length || runTeamAiMutation.isPending}
-            onClick={() => runTeamAiMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
-          >
+          <button type="button" disabled={!members.length || runTeamAiMutation.isPending} onClick={() => runTeamAiMutation.mutate()} className="btn-olive">
             <Sparkles size={15} />
-            {runTeamAiMutation.isPending ? 'Đang dự đoán AI nhóm…' : 'Chạy AI dự đoán cho nhóm'}
+            {runTeamAiMutation.isPending ? t('dash.mgrRunningTeamAi') : t('dash.mgrRunTeamAi')}
           </button>
-          <Link to="/leave" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
-            Duyệt nghỉ phép &amp; OT ({totalPendingRequests})
-          </Link>
-          <Link to="/timekeeping" className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-            Xem chấm công nhóm
-          </Link>
+          <Link to="/leave" className="btn-olive-dark">{t('dash.mgrApproveLeaveBtn', { count: totalPendingRequests })}</Link>
+          <Link to="/timekeeping" className="btn-outline-olive">{t('dash.mgrTimekeepingBtn')}</Link>
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric title="Nhân sự trực thuộc" value={String(insights.teamSize)} caption={`Phòng ban ${insights.department}`} />
-        <Metric title="KPI trung bình nhóm" value={insights.teamSize ? `${insights.averageKpi.toFixed(1)} / 100` : '—'} caption="Tính từ đánh giá hiệu suất thật" />
-        <Metric title="Đơn nghỉ / OT chờ duyệt" value={String(totalPendingRequests)} caption={`${insights.pendingLeaveCount} nghỉ phép · ${insights.pendingOvertimeCount} OT`} />
-        <Metric title="Đề xuất lương chờ HR" value={String(insights.pendingProposalsCount)} caption={`${insights.underpaidCount} dưới dải · ${insights.inRangeCount} trong dải · ${insights.overpaidCount} vượt dải`} />
+      {/* Bento Statistic row with Olive SemiGauge */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        <section className="surface-card flex flex-wrap items-center justify-around gap-6 p-5 lg:col-span-5">
+          <SemiGauge value={insights.averageKpi} max={100} label={insights.averageKpi.toFixed(1)} sublabel={locale === 'en' ? 'Avg Team KPI' : 'KPI TB Nhóm'} />
+          <div className="space-y-2 text-xs">
+            <p className="text-olive-500 dark:text-olive-400">{locale === 'en' ? 'Team Headcount' : 'Nhân sự'}: <b className="text-olive-950 dark:text-olive-50">{insights.teamSize}</b></p>
+            <p className="text-olive-500 dark:text-olive-400">Underpaid: <b className="text-rose-600 dark:text-rose-400">{insights.underpaidCount}</b></p>
+            <p className="text-olive-500 dark:text-olive-400">{t('status.inRange')}: <b className="text-olive-800 dark:text-olive-200">{insights.inRangeCount}</b></p>
+            <p className="text-olive-500 dark:text-olive-400">Overpaid: <b className="text-amber-700 dark:text-amber-400">{insights.overpaidCount}</b></p>
+          </div>
+        </section>
+        <div className="grid gap-4 sm:grid-cols-3 lg:col-span-7">
+          <Metric title={locale === 'en' ? 'Pending Leave' : 'Nghỉ chờ duyệt'} value={String(insights.pendingLeaveCount)} caption={insights.department} />
+          <Metric title={locale === 'en' ? 'Pending OT' : 'OT chờ duyệt'} value={String(insights.pendingOvertimeCount)} caption={insights.department} />
+          <Metric title={locale === 'en' ? 'HR Proposals' : 'Đề xuất chờ HR'} value={String(insights.pendingProposalsCount)} caption={locale === 'en' ? 'In review' : 'Đang chờ duyệt'} />
+        </div>
       </div>
 
       {message && (
-        <div role="status" className="flex justify-between rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
+        <div role="status" className="flex justify-between rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
           <span>{message}</span>
-          <button onClick={() => setMessage('')} aria-label="Đóng"><X size={16} /></button>
+          <button onClick={() => setMessage('')} aria-label={t('common.close')}><X size={16} /></button>
         </div>
       )}
       {errorMessage && (
-        <div role="alert" className="flex justify-between rounded-xl bg-rose-50 p-4 text-sm text-rose-700">
+        <div role="alert" className="flex justify-between rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
           <span>{errorMessage}</span>
-          <button onClick={() => setErrorMessage('')} aria-label="Đóng"><X size={16} /></button>
+          <button onClick={() => setErrorMessage('')} aria-label={t('common.close')}><X size={16} /></button>
         </div>
       )}
 
-      <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-        <div className="flex items-center justify-between border-b p-5">
-          <Heading title={`Nhân sự phòng ${insights.department} (${members.length})`} subtitle="Manager có thể chạy dự đoán AI cho cả phòng ban hoặc từng thành viên; đề xuất điều chỉnh lương sẽ gửi trực tiếp lên HR duyệt." />
-          <Users className="shrink-0 text-indigo-600" />
+      <section className="surface-card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-olive-100 p-5 dark:border-olive-800">
+          <Heading
+            title={`${insights.department} (${members.length})`}
+            subtitle={locale === 'en' ? 'Run AI salary estimates for the whole department or individual members.' : 'Chạy dự đoán AI cho cả phòng ban hoặc từng nhân viên; gửi đề xuất lương trực tiếp lên HR.'}
+          />
+          <Users className="shrink-0 text-olive-600 dark:text-olive-400" />
         </div>
         <div className="overflow-x-auto">
-        <table className="w-full min-w-[980px] text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>
-              {['Nhân sự', 'Xu hướng KPI', 'KPI / Năng lực', 'Lương hiện tại', 'Gợi ý AI', 'Phân loại', 'Thao tác'].map((x) => (
-                <th key={x} className="p-4">{x}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {membersPager.items.map((m) => (
-              <tr key={m.employeeId}>
-                <td className="p-4">
-                  <b>{m.employeeName}</b>
-                  <small className="block text-slate-500">{m.title} · <span className="font-semibold text-indigo-700">{m.level}</span></small>
-                </td>
-                <td className="p-4">
-                  <svg viewBox="0 0 84 24" className="h-7 w-20" aria-label={`Xu hướng KPI ${m.employeeName}`}>
-                    <path d={buildSparklinePath(m.kpiHistory)} fill="none" stroke={m.flag === 'Overpaid' ? '#f59e0b' : '#6366f1'} strokeWidth="2.5" />
-                  </svg>
-                </td>
-                <td className="p-4">
-                  <b>{m.kpiScore}</b>
-                  <small className="block text-xs text-slate-500">Năng lực: {m.softSkillScore ?? '—'} / 5</small>
-                </td>
-                <td className="p-4">{fmt(m.currentSalary)}</td>
-                <td className="p-4">
-                  {m.predictedMedian != null ? (
-                    <>
-                      <b className="text-indigo-700">{fmt(m.predictedMedian)}</b>
-                      <small className={`block text-xs ${(m.changePercent ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                        {(m.changePercent ?? 0) >= 0 ? '+' : ''}{(m.changePercent ?? 0).toFixed(1)}%
-                      </small>
-                    </>
-                  ) : (
-                    <span className="text-xs text-slate-400">Chưa chạy AI</span>
-                  )}
-                </td>
-                <td className="p-4">
-                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    m.flag === 'Underpaid'
-                      ? 'bg-rose-50 text-rose-700'
-                      : m.flag === 'Overpaid'
-                        ? 'bg-amber-50 text-amber-800'
-                        : m.flag === 'Trong dải'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-100 text-slate-600'
-                  }`}>
-                    {m.flag}
-                  </span>
-                </td>
-                <td className="space-x-2 whitespace-nowrap p-4">
-                  <button
-                    type="button"
-                    disabled={predictingEmployeeId === m.employeeId}
-                    onClick={() => runSingleAiMutation.mutate(m.employeeId)}
-                    className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
-                  >
-                    {predictingEmployeeId === m.employeeId ? 'Đang chạy AI…' : 'Dự đoán AI'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProposalTarget(m);
-                      const suggested = m.changePercent != null && m.changePercent > 0 ? Math.min(25, Math.max(3, Math.round(m.changePercent))) : 8;
-                      setProposalPct(String(suggested));
-                      setProposalReason('');
-                    }}
-                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                  >
-                    {m.hasPendingProposal ? 'Gửi thêm đề xuất' : 'Đề xuất lương'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAssessTarget(m);
-                      setAssessKpi(String(m.kpiScore));
-                      setAssessSoft(String(m.softSkillScore ?? 4));
-                      setAssessNotes('');
-                    }}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Chấm KPI
-                  </button>
-                </td>
+          <table className="w-full min-w-[980px] text-left text-sm">
+            <thead className="table-head-olive">
+              <tr>
+                {[
+                  t('common.employee'),
+                  'KPI Trend',
+                  'KPI / Soft Skill',
+                  locale === 'en' ? 'Current Salary' : 'Lương hiện tại',
+                  locale === 'en' ? 'AI Benchmark' : 'Gợi ý AI',
+                  locale === 'en' ? 'Band' : 'Phân loại',
+                  t('common.actions'),
+                ].map((x) => (
+                  <th key={x} className="p-4">{x}</th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-olive-100 dark:divide-olive-800">
+              {membersPager.items.map((m) => (
+                <tr key={m.employeeId} className="transition-colors hover:bg-olive-50/70 dark:hover:bg-olive-800/40">
+                  <td className="p-4">
+                    <b className="text-olive-950 dark:text-olive-50">{m.employeeName}</b>
+                    <small className="block text-olive-500 dark:text-olive-400">{m.title} · <span className="font-semibold text-olive-700 dark:text-olive-300">{m.level}</span></small>
+                  </td>
+                  <td className="p-4">
+                    <svg viewBox="0 0 84 24" className="h-7 w-20" aria-label={`KPI ${m.employeeName}`}>
+                      <path d={buildSparklinePath(m.kpiHistory)} fill="none" className="stroke-olive-600 dark:stroke-olive-400" strokeWidth="2.5" strokeLinecap="round" />
+                    </svg>
+                  </td>
+                  <td className="p-4 tabular-nums">
+                    <b className="text-olive-950 dark:text-olive-50">{m.kpiScore}</b>
+                    <small className="block text-xs text-olive-400">{m.softSkillScore ?? '—'} / 5</small>
+                  </td>
+                  <td className="p-4 font-medium tabular-nums">{fmt(m.currentSalary)}</td>
+                  <td className="p-4 tabular-nums">
+                    {m.predictedMedian != null ? (
+                      <>
+                        <b className="text-olive-800 dark:text-olive-200">{fmt(m.predictedMedian)}</b>
+                        <small className={`block text-xs ${(m.changePercent ?? 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                          {(m.changePercent ?? 0) >= 0 ? '+' : ''}{(m.changePercent ?? 0).toFixed(1)}%
+                        </small>
+                      </>
+                    ) : (
+                      <span className="text-xs text-olive-400">{t('status.noAi')}</span>
+                    )}
+                  </td>
+                  <td className="p-4">
+                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                      m.flag === 'Underpaid'
+                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                        : m.flag === 'Overpaid'
+                          ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                          : m.flag === 'Trong dải'
+                            ? 'bg-olive-100 text-olive-800 dark:bg-olive-800 dark:text-olive-200'
+                            : 'bg-olive-100 text-olive-500 dark:bg-olive-800 dark:text-olive-400'
+                    }`}>
+                      {m.flag}
+                    </span>
+                  </td>
+                  <td className="space-x-2 whitespace-nowrap p-4">
+                    <button
+                      type="button"
+                      disabled={predictingEmployeeId === m.employeeId}
+                      onClick={() => runSingleAiMutation.mutate(m.employeeId)}
+                      className="rounded-lg border border-olive-300 bg-olive-100 px-3 py-1.5 text-xs font-semibold text-olive-800 transition hover:bg-olive-200 disabled:opacity-50 dark:border-olive-700 dark:bg-olive-800 dark:text-olive-200"
+                    >
+                      {predictingEmployeeId === m.employeeId ? '…' : t('dash.mgrPredictOne')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProposalTarget(m);
+                        const suggested = m.changePercent != null && m.changePercent > 0 ? Math.min(25, Math.max(3, Math.round(m.changePercent))) : 8;
+                        setProposalPct(String(suggested));
+                        setProposalReason('');
+                      }}
+                      className="rounded-lg bg-olive-800 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-olive-700 dark:bg-olive-500 dark:text-olive-950 dark:hover:bg-olive-400"
+                    >
+                      {m.hasPendingProposal ? t('dash.mgrProposeMore') : t('dash.mgrProposeSalary')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssessTarget(m);
+                        setAssessKpi(String(m.kpiScore));
+                        setAssessSoft(String(m.softSkillScore ?? 4));
+                        setAssessNotes('');
+                      }}
+                      className="btn-outline-olive py-1.5 text-xs"
+                    >
+                      {t('dash.mgrAssessKpi')}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-        {!members.length && <p className="p-8 text-center text-sm text-slate-500">Chưa có nhân viên nào thuộc phòng {insights.department}.</p>}
+        {!members.length && <p className="p-8 text-center text-sm text-olive-400">No members in {insights.department}.</p>}
         <Pagination
           currentPage={membersPager.page}
           totalPages={membersPager.totalPages}
@@ -725,134 +894,127 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
           endItem={membersPager.endItem}
           onPageChange={membersPager.setPage}
           onPageSizeChange={membersPager.setPageSize}
-          itemLabel="nhân viên"
+          itemLabel={t('pagination.employees')}
         />
       </section>
 
-      <section className="rounded-2xl border bg-white p-6 shadow-sm">
+      <section className="surface-card p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Heading title="So sánh cùng cấp bậc trong phòng ban" subtitle="Đối chiếu dữ liệu lương & hiệu suất thật theo 5 cấp bậc." />
-          <select value={level} onChange={(e) => setLevel(e.target.value)} className="rounded-lg border bg-white px-3 py-2 text-sm">
-            {MANAGER_LEVEL_FILTERS.map((lvl) => <option key={lvl} value={lvl}>{lvl}</option>)}
+          <Heading
+            title={locale === 'en' ? 'Peer Comparison by Level' : 'So sánh cùng cấp bậc trong phòng ban'}
+            subtitle={locale === 'en' ? 'Compare real salaries & KPI across 5 career levels.' : 'Đối chiếu dữ liệu lương & hiệu suất thật theo 5 cấp bậc.'}
+          />
+          <select value={level} onChange={(e) => setLevel(e.target.value)} className="rounded-xl border px-3 py-2 text-sm font-medium">
+            {MANAGER_LEVEL_FILTERS.map((lvl) => <option key={lvl} value={lvl}>{lvl === 'Tất cả' ? t('common.all') : lvl}</option>)}
           </select>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {levelRows.map((p) => (
-            <div key={p.employeeId} className="rounded-xl border p-4">
+            <div key={p.employeeId} className="rounded-xl border border-olive-200/80 p-4 transition hover:border-olive-400 dark:border-olive-700">
               <div className="flex justify-between gap-2">
                 <div>
-                  <b>{p.employeeName}</b>
-                  <p className="text-xs text-slate-500">{p.title} · {p.level}</p>
+                  <b className="text-olive-950 dark:text-olive-50">{p.employeeName}</b>
+                  <p className="text-xs text-olive-500 dark:text-olive-400">{p.title} · {p.level}</p>
                 </div>
-                <span className="text-xs font-semibold text-indigo-700">KPI {p.kpiScore}</span>
+                <span className="rounded-full bg-olive-100 px-2.5 py-0.5 text-xs font-bold text-olive-800 dark:bg-olive-800 dark:text-olive-200">KPI {p.kpiScore}</span>
               </div>
-              <div className="mt-3 flex justify-between text-sm text-slate-500"><span>Lương hiện tại</span><b className="text-slate-800">{fmt(p.currentSalary)}</b></div>
-              <div className="mt-1.5 flex justify-between text-sm text-slate-500"><span>Gợi ý AI</span><b className="text-indigo-700">{p.predictedMedian != null ? fmt(p.predictedMedian) : '—'}</b></div>
+              <div className="mt-3 flex justify-between text-xs text-olive-500 dark:text-olive-400">
+                <span>{locale === 'en' ? 'Current' : 'Lương hiện tại'}</span>
+                <b className="tabular-nums text-olive-900 dark:text-olive-100">{fmt(p.currentSalary)}</b>
+              </div>
+              <div className="mt-1.5 flex justify-between text-xs text-olive-500 dark:text-olive-400">
+                <span>{locale === 'en' ? 'AI Benchmark' : 'Gợi ý AI'}</span>
+                <b className="tabular-nums text-olive-700 dark:text-olive-300">{p.predictedMedian != null ? fmt(p.predictedMedian) : '—'}</b>
+              </div>
             </div>
           ))}
         </div>
-        {!levelRows.length && <p className="mt-4 text-sm text-slate-500">Không có nhân viên ở cấp bậc {level} trong phòng ban.</p>}
       </section>
 
       {proposalTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setProposalTarget(null); }}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setProposalTarget(null); }}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              submitProposal.mutate({
-                employeeId: proposalTarget.employeeId,
-                proposedChangePercent: Number(proposalPct),
-                reason: proposalReason,
-              });
+              submitProposal.mutate({ employeeId: proposalTarget.employeeId, proposedChangePercent: Number(proposalPct), reason: proposalReason });
             }}
-            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+            className="surface-card w-full max-w-md space-y-4 p-6 shadow-2xl"
           >
-            <h3 className="text-lg font-bold">Đề xuất điều chỉnh lương · {proposalTarget.employeeName}</h3>
-            <p className="text-xs text-slate-500">Lương hiện tại: <b>{fmt(proposalTarget.currentSalary)}</b>{proposalTarget.predictedMedian != null ? ` · AI tham chiếu: ${fmt(proposalTarget.predictedMedian)}` : ''}</p>
-            <label className="block text-sm">Mức đề xuất thay đổi (%)
-              <input required type="number" min={-50} max={100} step="0.5" value={proposalPct} onChange={(e) => setProposalPct(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            <h3 className="text-lg font-bold text-olive-950 dark:text-olive-50">{t('dash.mgrProposeSalary')} · {proposalTarget.employeeName}</h3>
+            <p className="text-xs text-olive-500 tabular-nums dark:text-olive-400">
+              {fmt(proposalTarget.currentSalary)}{proposalTarget.predictedMedian != null ? ` · AI: ${fmt(proposalTarget.predictedMedian)}` : ''}
+            </p>
+            <label className="block text-sm font-medium">{locale === 'en' ? 'Proposed change (%)' : 'Mức đề xuất thay đổi (%)'}
+              <input required type="number" min={-50} max={100} step="0.5" value={proposalPct} onChange={(e) => setProposalPct(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2" />
             </label>
-            <label className="block text-sm">Lý do đề xuất gửi HR
-              <textarea required minLength={4} rows={3} value={proposalReason} onChange={(e) => setProposalReason(e.target.value)} placeholder="VD: Hoàn thành xuất sắc KPI 2 kỳ liên tiếp, lương đang thấp hơn thị trường." className="mt-1 w-full rounded-lg border px-3 py-2" />
+            <label className="block text-sm font-medium">{t('common.reason')}
+              <textarea required minLength={4} rows={3} value={proposalReason} onChange={(e) => setProposalReason(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2" />
             </label>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setProposalTarget(null)} className="rounded-lg border px-4 py-2 text-sm">Hủy</button>
-              <button disabled={submitProposal.isPending} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-                {submitProposal.isPending ? 'Đang gửi…' : 'Gửi HR phê duyệt'}
-              </button>
+              <button type="button" onClick={() => setProposalTarget(null)} className="btn-outline-olive">{t('common.cancel')}</button>
+              <button disabled={submitProposal.isPending} className="btn-olive">{submitProposal.isPending ? t('common.saving') : t('dash.mgrProposeSalary')}</button>
             </div>
           </form>
         </div>
       )}
 
       {assessTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setAssessTarget(null); }}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setAssessTarget(null); }}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              submitAssessment.mutate({
-                id: assessTarget.employeeId,
-                kpiScore: Number(assessKpi),
-                softSkillScore: Number(assessSoft),
-                notes: assessNotes,
-              });
+              submitAssessment.mutate({ id: assessTarget.employeeId, kpiScore: Number(assessKpi), softSkillScore: Number(assessSoft), notes: assessNotes });
             }}
-            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+            className="surface-card w-full max-w-md space-y-4 p-6 shadow-2xl"
           >
-            <h3 className="text-lg font-bold">Đánh giá hiệu suất · {assessTarget.employeeName}</h3>
-            <label className="block text-sm">Điểm KPI (0 – 150)
-              <input required type="number" min={0} max={150} step="0.5" value={assessKpi} onChange={(e) => setAssessKpi(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            <h3 className="text-lg font-bold text-olive-950 dark:text-olive-50">{t('dash.mgrAssessKpi')} · {assessTarget.employeeName}</h3>
+            <label className="block text-sm font-medium">KPI (0 – 150)
+              <input required type="number" min={0} max={150} step="0.5" value={assessKpi} onChange={(e) => setAssessKpi(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2" />
             </label>
-            <label className="block text-sm">Điểm năng lực / kỹ năng mềm (0 – 5)
-              <input required type="number" min={0} max={5} step="0.1" value={assessSoft} onChange={(e) => setAssessSoft(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            <label className="block text-sm font-medium">{locale === 'en' ? 'Soft skill score (0 – 5)' : 'Điểm năng lực (0 – 5)'}
+              <input required type="number" min={0} max={5} step="0.1" value={assessSoft} onChange={(e) => setAssessSoft(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2" />
             </label>
-            <label className="block text-sm">Nhận xét kỳ đánh giá
-              <textarea rows={3} value={assessNotes} onChange={(e) => setAssessNotes(e.target.value)} placeholder="Nhận xét về kết quả công việc, đóng góp trong kỳ…" className="mt-1 w-full rounded-lg border px-3 py-2" />
+            <label className="block text-sm font-medium">{locale === 'en' ? 'Review notes' : 'Nhận xét kỳ đánh giá'}
+              <textarea rows={3} value={assessNotes} onChange={(e) => setAssessNotes(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2" />
             </label>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setAssessTarget(null)} className="rounded-lg border px-4 py-2 text-sm">Hủy</button>
-              <button disabled={submitAssessment.isPending} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-                {submitAssessment.isPending ? 'Đang lưu…' : 'Lưu đánh giá'}
-              </button>
+              <button type="button" onClick={() => setAssessTarget(null)} className="btn-outline-olive">{t('common.cancel')}</button>
+              <button disabled={submitAssessment.isPending} className="btn-olive">{submitAssessment.isPending ? t('common.saving') : t('common.save')}</button>
             </div>
           </form>
         </div>
       )}
 
       {aiDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setAiDetail(null); }}>
-          <section role="dialog" aria-modal="true" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-3 border-b pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setAiDetail(null); }}>
+          <section role="dialog" aria-modal="true" className="surface-card max-h-[90vh] w-full max-w-lg overflow-y-auto p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-olive-100 pb-3 dark:border-olive-800">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-violet-600">Kết quả dự đoán AI · {aiDetail.prediction.modelVersion}</p>
-                <h3 className="mt-1 text-lg font-bold text-slate-900">{aiDetail.employeeName}</h3>
-                <p className="text-xs text-slate-500">{aiDetail.title} · {aiDetail.department}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-olive-500">AI Prediction · {aiDetail.prediction.modelVersion}</p>
+                <h3 className="mt-1 text-lg font-bold text-olive-950 dark:text-olive-50">{aiDetail.employeeName}</h3>
+                <p className="text-xs text-olive-500 dark:text-olive-400">{aiDetail.title} · {aiDetail.department}</p>
               </div>
-              <button type="button" onClick={() => setAiDetail(null)} aria-label="Đóng" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
+              <button type="button" onClick={() => setAiDetail(null)} aria-label={t('common.close')} className="rounded-lg p-1.5 text-olive-400 hover:bg-olive-100 dark:hover:bg-olive-800"><X size={18} /></button>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm">
+            <div className="olive-spotlight mt-4 grid grid-cols-2 gap-3 p-4 text-sm">
               <div>
-                <span className="text-xs text-slate-600">Lương hiện tại</span>
-                <p className="mt-0.5 font-bold text-slate-900">{fmt(aiDetail.currentSalary)}</p>
+                <span className="text-xs text-olive-300">{locale === 'en' ? 'Current Salary' : 'Lương hiện tại'}</span>
+                <p className="mt-0.5 font-bold tabular-nums text-white">{fmt(aiDetail.currentSalary)}</p>
               </div>
               <div>
-                <span className="text-xs text-indigo-700">AI gợi ý (trung vị)</span>
-                <p className="mt-0.5 font-bold text-indigo-900">{fmt(aiDetail.prediction.medianSalary)}</p>
+                <span className="text-xs text-olive-200">{locale === 'en' ? 'AI Median' : 'AI gợi ý (trung vị)'}</span>
+                <p className="mt-0.5 font-bold tabular-nums text-white">{fmt(aiDetail.prediction.medianSalary)}</p>
               </div>
-              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-indigo-100 pt-2 text-xs text-indigo-900">
-                <span>Khoảng tham chiếu: <b>{fmt(aiDetail.prediction.minSalary)} – {fmt(aiDetail.prediction.maxSalary)}</b></span>
-                <span className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                  aiDetail.flag === 'Underpaid' ? 'bg-rose-100 text-rose-700' : aiDetail.flag === 'Overpaid' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'
-                }`}>
-                  {aiDetail.flag}
-                </span>
+              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-2.5 text-xs text-olive-200">
+                <span className="tabular-nums">{fmt(aiDetail.prediction.minSalary)} – {fmt(aiDetail.prediction.maxSalary)}</span>
+                <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-semibold text-white">{aiDetail.flag}</span>
               </div>
             </div>
 
             {aiDetail.prediction.contributions.length > 0 && (
               <div className="mt-4 space-y-2.5">
-                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Yếu tố ảnh hưởng chính ({aiDetail.prediction.explanationMethod})</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-olive-400">{aiDetail.prediction.explanationMethod}</p>
                 {aiDetail.prediction.contributions.slice(0, 6).map((item) => {
                   const positive = item.impact >= 0;
                   const maxImp = Math.max(...aiDetail.prediction.contributions.slice(0, 6).map((c) => Math.abs(c.impact)), 0.0001);
@@ -860,13 +1022,13 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
                   return (
                     <div key={item.field}>
                       <div className="mb-1 flex justify-between text-xs">
-                        <span className="text-slate-700">{item.feature}</span>
-                        <strong className={positive ? 'text-emerald-700' : 'text-rose-700'}>
+                        <span className="font-medium text-olive-700 dark:text-olive-200">{item.feature}</span>
+                        <strong className={`tabular-nums ${positive ? 'text-olive-700 dark:text-olive-300' : 'text-rose-600 dark:text-rose-400'}`}>
                           {positive ? '+' : ''}{item.percentImpact.toFixed(1)}%
                         </strong>
                       </div>
-                      <div className="h-1.5 rounded-full bg-slate-100">
-                        <div className={`h-1.5 rounded-full ${positive ? 'bg-emerald-500' : 'bg-rose-500'}`} style={{ width: `${pctWidth}%` }} />
+                      <div className="h-1.5 rounded-full bg-olive-100 dark:bg-olive-800">
+                        <div className={`h-1.5 rounded-full ${positive ? 'bg-olive-700 dark:bg-olive-400' : 'bg-rose-500'}`} style={{ width: `${pctWidth}%` }} />
                       </div>
                     </div>
                   );
@@ -874,9 +1036,9 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
               </div>
             )}
 
-            <p className="mt-4 text-xs text-slate-500">{aiDetail.prediction.disclaimer}</p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setAiDetail(null)} className="rounded-lg border px-4 py-2 text-sm font-semibold text-slate-700">Đóng</button>
+            <p className="mt-4 text-xs text-olive-400">{aiDetail.prediction.disclaimer}</p>
+            <div className="mt-5 flex justify-end">
+              <button type="button" onClick={() => setAiDetail(null)} className="btn-outline-olive">{t('common.close')}</button>
             </div>
           </section>
         </div>
@@ -886,6 +1048,7 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
 }
 
 function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () => void }) {
+  const { t, locale } = useTranslation();
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [varianceFilter, setVarianceFilter] = useState<'all' | 'Underpaid' | 'Overpaid' | 'Trong dải'>('all');
@@ -909,9 +1072,9 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
       queryClient.setQueryData(['ai-salary', 'metadata'], data);
       await queryClient.invalidateQueries({ queryKey: ['ai-salary', 'model-report'] });
       setErrorMessage('');
-      setMessage(data.modelLoaded ? `Đã nạp lại mô hình ML (${data.modelType}).` : (data.message ?? 'Chưa tìm thấy file best_salary_model.pkl.'));
+      setMessage(data.modelLoaded ? `Reloaded ML model (${data.modelType}).` : (data.message ?? 'Model not found.'));
     },
-    onError: () => { setMessage(''); setErrorMessage('Không thể kết nối ML Service để nạp lại mô hình.'); },
+    onError: () => { setMessage(''); setErrorMessage('Unable to reload ML model.'); },
   });
 
   const runBatchMutation = useMutation({
@@ -920,22 +1083,22 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
       queryClient.setQueryData(['ai-salary', 'hr-insights'], res.insights);
       setErrorMessage('');
       setMessage(
-        `Đã hoàn tất dự đoán AI cho ${res.predictedCount} nhân viên đang làm việc`
-        + (res.failedCount > 0 ? ` (${res.failedCount} nhân viên lỗi dữ liệu).` : '.')
-        + ' Đồng thời đã ghi log CSV chuẩn ML trên máy chủ.',
+        locale === 'en'
+          ? `AI predictions completed for ${res.predictedCount} active employees.`
+          : `Đã hoàn tất dự đoán AI cho ${res.predictedCount} nhân viên đang làm việc.`,
       );
     },
     onError: (err) => {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setMessage('');
-      setErrorMessage(detail || 'Không thể chạy dự đoán toàn công ty. Kiểm tra ML Service đã nạp mô hình chưa.');
+      setErrorMessage(detail || 'Unable to run company AI predictions.');
     },
   });
 
   const decisionMutation = useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: 'approved' | 'rejected' }) => decidePayrollProposal(id, decision),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['payroll', 'proposals'] }),
-    onError: () => { setMessage(''); setErrorMessage('Không thể lưu quyết định. Kiểm tra kết nối và quyền HR rồi thử lại.'); },
+    onError: () => { setMessage(''); setErrorMessage('Unable to update proposal.'); },
   });
 
   const mlMeta = metadataQuery.data;
@@ -970,236 +1133,216 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-widest text-indigo-600">AI HR · Compensation Intelligence</p>
-          <Heading
-            title="Phân tích biến động thu nhập & Báo cáo trọng số mô hình"
-            subtitle="Xác định nhân viên lệch khung lương mạnh nhất, phân tích trọng số ảnh hưởng của mô hình ML và xuất báo cáo CSV chi tiết."
-          />
+          <p className="text-xs font-bold uppercase tracking-widest text-olive-600 dark:text-olive-400">AI HR · Compensation Intelligence</p>
+          <Heading title={t('dash.hrTitle')} subtitle={t('dash.hrSub')} />
         </div>
         {authenticated && (
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={!mlMeta?.modelLoaded || runBatchMutation.isPending}
-              onClick={() => runBatchMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-            >
+            <button type="button" disabled={!mlMeta?.modelLoaded || runBatchMutation.isPending} onClick={() => runBatchMutation.mutate()} className="btn-olive">
               <Play size={15} />
-              {runBatchMutation.isPending ? 'Đang dự đoán toàn công ty…' : 'Chạy dự đoán AI toàn công ty'}
+              {runBatchMutation.isPending ? t('dash.hrRunningCompanyAi') : t('dash.hrRunCompanyAi')}
             </button>
-            <button
-              type="button"
-              disabled={!insights?.topChanges.length}
-              onClick={() => handleExport(exportEmployeePredictionsCsv, 'Chưa có dữ liệu dự đoán nhân viên để xuất CSV.')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              <Download size={15} /> Xuất CSV chi tiết nhân viên
+            <button type="button" disabled={!insights?.topChanges.length} onClick={() => handleExport(exportEmployeePredictionsCsv, 'Export failed')} className="btn-outline-olive">
+              <Download size={15} /> {t('dash.hrExportEmpCsv')}
             </button>
-            <button
-              type="button"
-              disabled={!insights?.topChanges.length}
-              onClick={() => handleExport(exportPredictionsMLCsv, 'Chưa có bản ghi dự đoán để xuất CSV ML.')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-3.5 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
-            >
-              <Download size={15} /> Xuất CSV log ML
+            <button type="button" disabled={!insights?.topChanges.length} onClick={() => handleExport(exportPredictionsMLCsv, 'Export failed')} className="btn-olive-dark">
+              <Download size={15} /> {t('dash.hrExportMlCsv')}
             </button>
           </div>
         )}
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric
-          title="Quỹ lương cơ bản hiện tại"
-          value={authenticated && insights ? fmt(insights.currentMonthlyPayroll) : masked}
-          caption={authenticated && insights ? `${insights.totalActiveEmployees} nhân sự đang làm việc / tháng` : 'Đăng nhập HR để xem'}
-        />
-        <Metric
-          title="Quỹ lương AI tham chiếu"
-          value={authenticated && insights ? fmt(insights.projectedMonthlyPayroll) : masked}
-          caption={
-            authenticated && insights
-              ? `Chênh lệch: ${insights.payrollDelta >= 0 ? '+' : ''}${fmt(insights.payrollDelta)} (${insights.predictedEmployees}/${insights.totalActiveEmployees} NV đã chạy AI)`
-              : 'Đăng nhập HR để xem'
-          }
-        />
-        <Metric
-          title="Lệch khung lương (±10%)"
-          value={authenticated && insights ? `${insights.underpaidCount} dưới · ${insights.overpaidCount} vượt` : '—'}
-          caption={authenticated && insights ? `${insights.inRangeCount} nhân viên đang trong dải tham chiếu` : 'Đăng nhập HR để xem'}
-        />
-        <Metric
-          title="Hiệu năng mô hình ML"
-          value={authenticated && mlMeta?.modelLoaded ? `R² ${mlMeta.metrics.R2?.toFixed(3) ?? '—'}` : 'Chưa sẵn sàng'}
-          caption={
-            authenticated && mlMeta?.modelLoaded
-              ? `${mlMeta.modelType} · ${mlMeta.trainingRows ?? 0} dòng train · 1 USD = ${new Intl.NumberFormat('vi-VN').format(mlMeta.usdToVndRate)} ₫`
-              : (mlMeta?.message ?? 'Đăng nhập HR để xem')
-          }
-        />
+      {/* Bento Overview with Olive Donut Chart (inspired by Finance Manager reference) */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        <div className="grid gap-4 sm:grid-cols-2 lg:col-span-5">
+          <Metric
+            title={locale === 'en' ? 'Current Base Payroll' : 'Quỹ lương cơ bản'}
+            value={authenticated && insights ? fmt(insights.currentMonthlyPayroll) : masked}
+            caption={authenticated && insights ? `${insights.totalActiveEmployees} ${t('pagination.employees')}` : 'HR only'}
+          />
+          <Metric
+            title={locale === 'en' ? 'AI Benchmark Payroll' : 'Quỹ lương AI tham chiếu'}
+            value={authenticated && insights ? fmt(insights.projectedMonthlyPayroll) : masked}
+            caption={authenticated && insights ? `${insights.payrollDelta >= 0 ? '+' : ''}${fmt(insights.payrollDelta)}` : 'HR only'}
+          />
+          <Metric
+            title={locale === 'en' ? 'Model R² Score' : 'Hiệu năng mô hình'}
+            value={authenticated && mlMeta?.modelLoaded ? `R² ${mlMeta.metrics.R2?.toFixed(3) ?? '—'}` : 'Offline'}
+            caption={authenticated && mlMeta?.modelLoaded ? `${mlMeta.modelType} · ${mlMeta.trainingRows ?? 0} rows` : 'HR only'}
+          />
+          <Metric
+            title={locale === 'en' ? 'Pending Proposals' : 'Đề xuất chờ duyệt'}
+            value={authenticated ? String(pendingProposals.length) : '—'}
+            caption={locale === 'en' ? 'Awaiting HR' : 'Cần HR phê duyệt'}
+          />
+        </div>
+
+        <section className="surface-card p-6 lg:col-span-7">
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-olive-950 dark:text-olive-50">
+              {locale === 'en' ? 'Pay Equity Distribution (±10%)' : 'Phân bổ công bằng thu nhập (±10%)'}
+            </h3>
+            <span className="text-xs text-olive-400">
+              {authenticated && insights ? `${insights.predictedEmployees}/${insights.totalActiveEmployees} AI` : '—'}
+            </span>
+          </div>
+          <PayEquityDonut
+            underpaid={insights?.underpaidCount ?? 0}
+            inRange={insights?.inRangeCount ?? 0}
+            overpaid={insights?.overpaidCount ?? 0}
+            totalLabel={locale === 'en' ? 'Predicted' : 'Đã dự đoán'}
+            centerValue={authenticated && insights ? `${insights.predictedEmployees} NV` : '—'}
+            locale={locale}
+          />
+        </section>
       </div>
 
       {message && (
-        <div role="status" className="flex justify-between rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
+        <div role="status" className="flex justify-between rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
           <span>{message}</span>
-          <button onClick={() => setMessage('')} aria-label="Đóng"><X size={16} /></button>
+          <button onClick={() => setMessage('')} aria-label={t('common.close')}><X size={16} /></button>
         </div>
       )}
       {errorMessage && (
-        <div role="alert" className="flex justify-between rounded-xl bg-rose-50 p-4 text-sm text-rose-700">
+        <div role="alert" className="flex justify-between rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
           <span>{errorMessage}</span>
-          <button onClick={() => setErrorMessage('')} aria-label="Đóng"><X size={16} /></button>
+          <button onClick={() => setErrorMessage('')} aria-label={t('common.close')}><X size={16} /></button>
         </div>
       )}
 
-      {/* Top employees with largest salary change */}
-      <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
+      {/* Top variance table */}
+      <section className="surface-card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-olive-100 p-5 dark:border-olive-800">
           <div>
-            <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900">
-              <TrendingUp size={18} className="text-indigo-600" />
-              Nhân viên có biến động lương dự đoán lớn nhất
+            <h3 className="flex items-center gap-2 text-lg font-bold text-olive-950 dark:text-olive-50">
+              <TrendingUp size={18} className="text-olive-600 dark:text-olive-400" />
+              {locale === 'en' ? 'Largest Predicted Compensation Variances' : 'Nhân viên có biến động lương dự đoán lớn nhất'}
             </h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Xếp hạng theo độ lệch tuyệt đối giữa lương hiện tại và mức dự đoán AI (quy đổi từ USD/năm sang VNĐ/tháng với tỷ giá {new Intl.NumberFormat('vi-VN').format(mlMeta?.usdToVndRate ?? 26000)} ₫/USD × hệ số mặt bằng VN {mlMeta?.marketFactor ?? 0.2}).
+            <p className="mt-1 text-xs text-olive-500 dark:text-olive-400">
+              1 USD = {new Intl.NumberFormat('vi-VN').format(mlMeta?.usdToVndRate ?? 26000)} ₫ × VN {mlMeta?.marketFactor ?? 0.2}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {authenticated && (
-              <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
-                {(
-                  [
-                    ['all', `Tất cả (${insights?.topChanges.length ?? 0})`],
-                    ['Underpaid', `Underpaid (${insights?.underpaidCount ?? 0})`],
-                    ['Overpaid', `Overpaid (${insights?.overpaidCount ?? 0})`],
-                    ['Trong dải', `Trong dải (${insights?.inRangeCount ?? 0})`],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setVarianceFilter(key)}
-                    className={`rounded-lg px-2.5 py-1 transition-colors ${
-                      varianceFilter === key ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {insights?.lastRunAt && (
-              <span className="text-xs text-slate-500">Cập nhật: {new Date(insights.lastRunAt).toLocaleString('vi-VN')}</span>
-            )}
-          </div>
+          {authenticated && (
+            <div className="flex flex-wrap gap-1 rounded-xl border border-olive-200 bg-olive-50 p-1 text-xs font-semibold dark:border-olive-700 dark:bg-olive-950">
+              {(
+                [
+                  ['all', `${t('common.all')} (${insights?.topChanges.length ?? 0})`],
+                  ['Underpaid', `Underpaid (${insights?.underpaidCount ?? 0})`],
+                  ['Overpaid', `Overpaid (${insights?.overpaidCount ?? 0})`],
+                  ['Trong dải', `${t('status.inRange')} (${insights?.inRangeCount ?? 0})`],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setVarianceFilter(key)}
+                  className={`rounded-lg px-2.5 py-1 transition-colors ${
+                    varianceFilter === key
+                      ? 'bg-olive-800 text-white shadow-sm dark:bg-olive-500 dark:text-olive-950'
+                      : 'text-olive-600 hover:text-olive-900 dark:text-olive-400 dark:hover:text-olive-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         {authenticated ? (
           <>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="p-4">#</th>
-                  <th className="p-4">Nhân viên</th>
-                  <th className="p-4">Chức danh / Cấp bậc</th>
-                  <th className="p-4">Lương hiện tại</th>
-                  <th className="p-4">AI dự đoán (trung vị)</th>
-                  <th className="p-4">Mức thay đổi</th>
-                  <th className="p-4">Phân loại</th>
-                  <th className="p-4">Yếu tố SHAP chính</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {variancePager.items.map((emp, idx) => (
-                  <tr key={emp.predictionId}>
-                    <td className="p-4 font-semibold text-slate-500">{(variancePager.page - 1) * variancePager.pageSize + idx + 1}</td>
-                    <td className="p-4">
-                      <b>{emp.employeeName}</b>
-                      <small className="block text-slate-500">{emp.employeeId} · {emp.department}</small>
-                    </td>
-                    <td className="p-4">
-                      <div>{emp.title}</div>
-                      <span className="inline-block rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">{emp.level}</span>
-                    </td>
-                    <td className="p-4">{fmt(emp.currentSalary)}</td>
-                    <td className="p-4">
-                      <b className="text-indigo-700">{fmt(emp.predictedMedian)}</b>
-                      <small className="block text-xs text-slate-400">{fmt(emp.predictedMin)} – {fmt(emp.predictedMax)}</small>
-                    </td>
-                    <td className="p-4">
-                      <b className={emp.changePercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
-                        {emp.changePercent >= 0 ? '+' : ''}{emp.changePercent.toFixed(1)}%
-                      </b>
-                      <small className="block text-xs text-slate-500">
-                        {emp.changeAmount >= 0 ? '+' : ''}{fmt(emp.changeAmount)}
-                      </small>
-                    </td>
-                    <td className="p-4">
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                        emp.flag === 'Underpaid'
-                          ? 'bg-rose-50 text-rose-700'
-                          : emp.flag === 'Overpaid'
-                            ? 'bg-amber-50 text-amber-800'
-                            : 'bg-emerald-50 text-emerald-700'
-                      }`}>
-                        {emp.flag}
-                      </span>
-                    </td>
-                    <td className="p-4 text-xs text-slate-600">
-                      {emp.topFactors.length > 0 ? (
-                        <ul className="space-y-0.5">
-                          {emp.topFactors.map((f) => (
-                            <li key={f.field}>
-                              {f.feature}: <b className={f.percentImpact >= 0 ? 'text-emerald-700' : 'text-rose-700'}>{f.percentImpact >= 0 ? '+' : ''}{f.percentImpact.toFixed(1)}%</b>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : '—'}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[960px] text-left text-sm">
+                <thead className="table-head-olive">
+                  <tr>
+                    <th className="p-4">#</th>
+                    <th className="p-4">{t('common.employee')}</th>
+                    <th className="p-4">{locale === 'en' ? 'Title / Level' : 'Chức danh / Cấp bậc'}</th>
+                    <th className="p-4">{locale === 'en' ? 'Current' : 'Lương hiện tại'}</th>
+                    <th className="p-4">{locale === 'en' ? 'AI Median' : 'AI dự đoán'}</th>
+                    <th className="p-4">{locale === 'en' ? 'Delta' : 'Mức thay đổi'}</th>
+                    <th className="p-4">{locale === 'en' ? 'Band' : 'Phân loại'}</th>
+                    <th className="p-4">SHAP</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {!filteredChanges.length && (
-            <p className="p-8 text-center text-sm text-slate-500">
-              {(insights?.topChanges.length ?? 0) > 0
-                ? 'Không có nhân viên nào thuộc nhóm lọc này.'
-                : <>Chưa có kết quả dự đoán cho nhân sự. Hãy bấm <b>Chạy dự đoán AI toàn công ty</b> ở góc trên để phân tích biến động thu nhập.</>}
-            </p>
-          )}
-          <Pagination
-            currentPage={variancePager.page}
-            totalPages={variancePager.totalPages}
-            totalItems={variancePager.totalItems}
-            pageSize={variancePager.pageSize}
-            startItem={variancePager.startItem}
-            endItem={variancePager.endItem}
-            onPageChange={variancePager.setPage}
-            onPageSizeChange={variancePager.setPageSize}
-            itemLabel="nhân viên"
-          />
+                </thead>
+                <tbody className="divide-y divide-olive-100 dark:divide-olive-800">
+                  {variancePager.items.map((emp, idx) => (
+                    <tr key={emp.predictionId} className="transition-colors hover:bg-olive-50/70 dark:hover:bg-olive-800/40">
+                      <td className="p-4 font-bold tabular-nums text-olive-400">{(variancePager.page - 1) * variancePager.pageSize + idx + 1}</td>
+                      <td className="p-4">
+                        <b className="text-olive-950 dark:text-olive-50">{emp.employeeName}</b>
+                        <small className="block text-olive-500 dark:text-olive-400">{emp.employeeId} · {emp.department}</small>
+                      </td>
+                      <td className="p-4">
+                        <div>{emp.title}</div>
+                        <span className="mt-0.5 inline-block rounded-md bg-olive-100 px-2 py-0.5 text-xs font-semibold text-olive-800 dark:bg-olive-800 dark:text-olive-200">{emp.level}</span>
+                      </td>
+                      <td className="p-4 tabular-nums">{fmt(emp.currentSalary)}</td>
+                      <td className="p-4 tabular-nums">
+                        <b className="text-olive-800 dark:text-olive-200">{fmt(emp.predictedMedian)}</b>
+                        <small className="block text-xs text-olive-400">{fmt(emp.predictedMin)} – {fmt(emp.predictedMax)}</small>
+                      </td>
+                      <td className="p-4 tabular-nums">
+                        <b className={emp.changePercent >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                          {emp.changePercent >= 0 ? '+' : ''}{emp.changePercent.toFixed(1)}%
+                        </b>
+                        <small className="block text-xs text-olive-400">{emp.changeAmount >= 0 ? '+' : ''}{fmt(emp.changeAmount)}</small>
+                      </td>
+                      <td className="p-4">
+                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                          emp.flag === 'Underpaid'
+                            ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                            : emp.flag === 'Overpaid'
+                              ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                              : 'bg-olive-100 text-olive-800 dark:bg-olive-800 dark:text-olive-200'
+                        }`}>
+                          {emp.flag}
+                        </span>
+                      </td>
+                      <td className="p-4 text-xs text-olive-500 dark:text-olive-400">
+                        {emp.topFactors.length > 0 ? (
+                          <ul className="space-y-0.5">
+                            {emp.topFactors.map((f) => (
+                              <li key={f.field}>
+                                {f.feature}: <b className={`tabular-nums ${f.percentImpact >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{f.percentImpact >= 0 ? '+' : ''}{f.percentImpact.toFixed(1)}%</b>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {!filteredChanges.length && <p className="p-8 text-center text-sm text-olive-400">{locale === 'en' ? 'No prediction results for this filter.' : 'Chưa có kết quả dự đoán phù hợp bộ lọc.'}</p>}
+            <Pagination
+              currentPage={variancePager.page}
+              totalPages={variancePager.totalPages}
+              totalItems={variancePager.totalItems}
+              pageSize={variancePager.pageSize}
+              startItem={variancePager.startItem}
+              endItem={variancePager.endItem}
+              onPageChange={variancePager.setPage}
+              onPageSizeChange={variancePager.setPageSize}
+              itemLabel={t('pagination.employees')}
+            />
           </>
         ) : (
-          <p className="p-8 text-center text-sm text-slate-500">Đăng nhập bằng tài khoản HR để xem danh sách biến động thu nhập toàn công ty.</p>
+          <p className="p-8 text-center text-sm text-olive-400">HR only.</p>
         )}
       </section>
 
-      {/* Model Global Weights Report + ML Service Operations */}
+      {/* Model Weights + ML Operations */}
       <div className="grid gap-6 xl:grid-cols-5">
-        <section className="rounded-2xl border bg-white p-6 shadow-sm xl:col-span-3">
+        <section className="surface-card p-6 xl:col-span-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <Heading
-              title="Báo cáo trọng số quan trọng của mô hình"
-              subtitle={report?.modelLoaded ? `Phương pháp: ${report.importanceMethod}` : 'Cần nạp mô hình ML để hiển thị trọng số các đặc trưng.'}
+              title={locale === 'en' ? 'Global Model Feature Weights' : 'Báo cáo trọng số quan trọng của mô hình'}
+              subtitle={report?.modelLoaded ? `${report.importanceMethod}` : 'Model not loaded.'}
             />
             {authenticated && (
-              <button
-                type="button"
-                disabled={!report?.modelLoaded}
-                onClick={() => handleExport(exportModelReportCsv, 'Không thể xuất báo cáo trọng số mô hình.')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
-              >
-                <Download size={14} /> Xuất báo cáo trọng số (CSV)
+              <button type="button" disabled={!report?.modelLoaded} onClick={() => handleExport(exportModelReportCsv, 'Export failed')} className="btn-outline-olive text-xs">
+                <Download size={14} /> CSV
               </button>
             )}
           </div>
@@ -1210,117 +1353,94 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
                 return (
                   <div key={item.field}>
                     <div className="mb-1 flex justify-between text-xs sm:text-sm">
-                      <span className="font-medium text-slate-800">
-                        <span className="mr-2 inline-block w-5 text-slate-400">#{item.rank}</span>
-                        {item.feature} <code className="ml-1 text-[11px] text-slate-400">({item.field})</code>
+                      <span className="font-medium text-olive-800 dark:text-olive-100">
+                        <span className="mr-2 inline-block w-5 text-olive-400">#{item.rank}</span>
+                        {item.feature} <code className="ml-1 text-[11px] text-olive-400">({item.field})</code>
                       </span>
-                      <strong className="text-indigo-700">{item.weightPercent.toFixed(2)}%</strong>
+                      <strong className="tabular-nums text-olive-700 dark:text-olive-300">{item.weightPercent.toFixed(2)}%</strong>
                     </div>
-                    <div className="h-2 rounded-full bg-slate-100">
-                      <div className="h-2 rounded-full bg-gradient-to-r from-indigo-600 to-violet-500" style={{ width: `${width}%` }} />
+                    <div className="h-2 rounded-full bg-olive-100 dark:bg-olive-800">
+                      <div className="h-2 rounded-full bg-olive-700 dark:bg-olive-400" style={{ width: `${width}%` }} />
                     </div>
                   </div>
                 );
               })}
             </div>
           ) : (
-            <p className="mt-6 rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">
-              {authenticated ? 'Chưa có dữ liệu trọng số. Hãy huấn luyện và nạp mô hình ML.' : 'Đăng nhập HR để xem báo cáo trọng số mô hình.'}
-            </p>
+            <p className="mt-6 rounded-xl bg-olive-50 p-6 text-center text-sm text-olive-400 dark:bg-olive-950">{t('common.loading')}</p>
           )}
         </section>
 
-        <section className="rounded-2xl border bg-white p-6 shadow-sm xl:col-span-2">
+        <section className="surface-card p-6 xl:col-span-2">
           <div className="flex items-center justify-between gap-3">
-            <Heading title="Quản trị ML Microservice" subtitle="Trạng thái mô hình, retrain từ bảng lương và nguyên tắc phê duyệt." />
-            <BrainCircuit className="shrink-0 text-violet-600" />
+            <Heading title="ML Microservice" subtitle={locale === 'en' ? 'Model status, retrain pipeline, and governance.' : 'Trạng thái mô hình, retrain từ bảng lương và nguyên tắc phê duyệt.'} />
+            <BrainCircuit className="shrink-0 text-olive-600 dark:text-olive-400" />
           </div>
           {authenticated && (
-            <div className="mt-5 space-y-3 rounded-xl border bg-slate-50 p-4 text-xs">
+            <div className="mt-5 space-y-3 rounded-xl border border-olive-200 bg-olive-50 p-4 text-xs dark:border-olive-800 dark:bg-olive-950">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-700">Trạng thái ML Service</span>
-                <span className={`rounded-full px-2.5 py-0.5 font-semibold ${mlMeta?.modelLoaded ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                  {mlMeta?.modelLoaded ? `Sẵn sàng (${mlMeta.modelType})` : mlMeta?.serviceAvailable ? 'Chưa có model (.pkl)' : 'Offline'}
+                <span className="font-semibold text-olive-700 dark:text-olive-200">ML Service</span>
+                <span className={`rounded-full px-2.5 py-0.5 font-semibold ${mlMeta?.modelLoaded ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'}`}>
+                  {mlMeta?.modelLoaded ? `Ready (${mlMeta.modelType})` : 'Offline'}
                 </span>
               </div>
               {mlMeta?.modelLoaded && (
-                <div className="space-y-1 text-slate-600">
-                  <p>Holdout R²: <b>{mlMeta.metrics.R2?.toFixed(4) ?? '—'}</b> · MAE: <b>${mlMeta.metrics.MAE ? Math.round(mlMeta.metrics.MAE).toLocaleString('en-US') : '—'}</b></p>
-                  <p>Dòng train: <b>{mlMeta.trainingRows ?? '—'}</b> · Quy đổi: <b>1 USD = {new Intl.NumberFormat('vi-VN').format(mlMeta.usdToVndRate)} ₫</b></p>
+                <div className="space-y-1 text-olive-500 dark:text-olive-400 tabular-nums">
+                  <p>Holdout R²: <b className="text-olive-900 dark:text-olive-50">{mlMeta.metrics.R2?.toFixed(4) ?? '—'}</b> · MAE: <b className="text-olive-900 dark:text-olive-50">${mlMeta.metrics.MAE ? Math.round(mlMeta.metrics.MAE).toLocaleString('en-US') : '—'}</b></p>
+                  <p>Rows: <b className="text-olive-900 dark:text-olive-50">{mlMeta.trainingRows ?? '—'}</b></p>
                 </div>
               )}
               {retrainStatus && (
-                <div className="rounded-lg border border-slate-200 bg-white p-3 text-slate-700">
-                  <p className="font-semibold">
-                    Trạng thái huấn luyện lại: {retrainStatus.running ? 'Đang chạy…' : 'Nghỉ'}
-                  </p>
-                  {retrainStatus.lastFinishedAt && <p className="mt-0.5 text-[11px] text-slate-500">Lần gần nhất: {new Date(retrainStatus.lastFinishedAt).toLocaleString('vi-VN')}</p>}
-                  {retrainStatus.lastError && <p className="mt-1 text-[11px] text-rose-700">Lỗi: {retrainStatus.lastError}</p>}
+                <div className="rounded-lg border border-olive-200 bg-white p-3 text-olive-700 dark:border-olive-800 dark:bg-olive-900 dark:text-olive-200">
+                  <p className="font-semibold">Retrain: {retrainStatus.running ? 'Running…' : 'Idle'}</p>
+                  {retrainStatus.lastError && <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{retrainStatus.lastError}</p>}
                 </div>
               )}
-              {!mlMeta?.modelLoaded && mlMeta?.message && <p className="text-amber-900">{mlMeta.message}</p>}
               <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={reloadMutation.isPending}
-                  onClick={() => reloadMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
-                >
-                  <RefreshCw size={13} className={reloadMutation.isPending ? 'animate-spin' : ''} />
-                  {reloadMutation.isPending ? 'Đang nạp lại…' : 'Nạp lại mô hình (Reload)'}
+                <button type="button" disabled={reloadMutation.isPending} onClick={() => reloadMutation.mutate()} className="btn-outline-olive py-1.5 text-xs">
+                  <RefreshCw size={13} className={reloadMutation.isPending ? 'animate-spin' : ''} /> Reload
                 </button>
-                <Link to="/payroll" className="inline-flex items-center rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 font-semibold text-violet-800 hover:bg-violet-100">
-                  Đồng bộ lương thực tế để train lại →
+                <Link to="/payroll" className="btn-olive-dark py-1.5 text-xs">
+                  {locale === 'en' ? 'Sync Payroll →' : 'Đồng bộ lương →'}
                 </Link>
               </div>
             </div>
           )}
-          <div className="mt-4 flex gap-3 rounded-xl border p-4">
-            <LockKeyhole size={17} className="shrink-0 text-slate-600" />
-            <p className="text-xs leading-relaxed text-slate-600">
-              AI chỉ cung cấp mức tham chiếu và trọng số giải thích. Mọi điều chỉnh lương đều phải qua phê duyệt của HR và chỉ dùng Tổng thu nhập (Gross) từ kỳ lương đã duyệt để bổ sung vào <code>Salary_Data.csv</code>.
+          <div className="mt-4 flex gap-3 rounded-xl border border-olive-200 p-4 dark:border-olive-800">
+            <LockKeyhole size={17} className="shrink-0 text-olive-600 dark:text-olive-400" />
+            <p className="text-xs leading-relaxed text-olive-500 dark:text-olive-400">
+              {locale === 'en'
+                ? 'AI provides benchmarks & SHAP weights only. Every salary adjustment requires HR approval.'
+                : 'AI chỉ cung cấp mức tham chiếu và trọng số giải thích. Mọi điều chỉnh lương đều phải qua phê duyệt của HR.'}
             </p>
           </div>
         </section>
       </div>
 
-      {/* Payroll adjustment proposals approval */}
-      <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-        <div className="flex items-center justify-between border-b p-5">
+      {/* Payroll adjustment proposals */}
+      <section className="surface-card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-olive-100 p-5 dark:border-olive-800">
           <div>
-            <h3 className="font-semibold">Duyệt đề xuất điều chỉnh lương</h3>
-            <p className="mt-1 text-xs text-slate-500">Không có thay đổi nào được áp dụng tự động.</p>
+            <h3 className="font-bold text-olive-950 dark:text-olive-50">{locale === 'en' ? 'Pending Salary Proposals' : 'Duyệt đề xuất điều chỉnh lương'}</h3>
+            <p className="mt-1 text-xs text-olive-500 dark:text-olive-400">{locale === 'en' ? 'No changes are applied automatically.' : 'Không có thay đổi nào được áp dụng tự động.'}</p>
           </div>
-          <span className="rounded-full bg-amber-50 px-3 py-1 text-xs text-amber-800">{authenticated ? pendingProposals.length : '—'} chờ duyệt</span>
+          <span className="rounded-full bg-olive-100 px-3 py-1 text-xs font-bold text-olive-800 dark:bg-olive-800 dark:text-olive-200">{authenticated ? pendingProposals.length : '—'}</span>
         </div>
-        <div className="divide-y">
+        <div className="divide-y divide-olive-100 dark:divide-olive-800">
           {proposalsPager.items.map((proposal) => (
             <div key={proposal.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
               <div>
-                <b>{proposal.employeeName}</b>
-                <p className="mt-1 text-xs text-slate-500">{proposal.department} · {proposal.reason}</p>
+                <b className="text-olive-950 dark:text-olive-50">{proposal.employeeName}</b>
+                <p className="mt-1 text-xs text-olive-500 dark:text-olive-400">{proposal.department} · {proposal.reason}</p>
               </div>
-              <div className="flex items-center gap-4">
-                <b className="text-emerald-700">
-                  +{proposal.proposedChangePercent.toFixed(1)}%
-                  <small className="block text-right font-normal text-slate-400">đề xuất</small>
-                </b>
-                <button
-                  onClick={() => decisionMutation.mutate({ id: proposal.id, decision: 'rejected' })}
-                  className="rounded-lg border px-3 py-2 text-xs"
-                >
-                  Từ chối
-                </button>
-                <button
-                  onClick={() => decisionMutation.mutate({ id: proposal.id, decision: 'approved' })}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs text-white"
-                >
-                  <Check size={14} />Phê duyệt
-                </button>
+              <div className="flex items-center gap-3">
+                <b className="tabular-nums text-olive-700 dark:text-olive-300">+{proposal.proposedChangePercent.toFixed(1)}%</b>
+                <button onClick={() => decisionMutation.mutate({ id: proposal.id, decision: 'rejected' })} className="btn-outline-olive py-1.5 text-xs">{t('common.reject')}</button>
+                <button onClick={() => decisionMutation.mutate({ id: proposal.id, decision: 'approved' })} className="btn-olive py-1.5 text-xs"><Check size={14} />{t('common.approve')}</button>
               </div>
             </div>
           ))}
-          {!pendingProposals.length && <p className="p-6 text-center text-sm text-slate-500">Không còn đề xuất chờ xử lý.</p>}
+          {!pendingProposals.length && <p className="p-6 text-center text-sm text-olive-400">{locale === 'en' ? 'No pending proposals.' : 'Không còn đề xuất chờ xử lý.'}</p>}
         </div>
         <Pagination
           currentPage={proposalsPager.page}
@@ -1331,21 +1451,21 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
           endItem={proposalsPager.endItem}
           onPageChange={proposalsPager.setPage}
           onPageSizeChange={proposalsPager.setPageSize}
-          itemLabel="đề xuất"
+          itemLabel={t('pagination.proposals')}
         />
       </section>
     </div>
   );
 }
 
-const roleLabels: Record<Role, string> = { employee: 'Nhân viên', manager: 'Quản lý', hr: 'HR / Quản trị lương' };
 export default function IncomeDashboardPage() {
   const [previewRole, setPreviewRole] = useState<Role>('employee');
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const session = useAuthStore();
+  const { t } = useTranslation();
   const authenticated = Boolean(session.isAuthenticated && session.user);
   const activeRole = authenticated && session.user ? (session.user.role as Role) : previewRole;
-  const displayedRole = roleLabels[activeRole] ?? 'Người dùng';
+
   const content = activeRole === 'employee'
     ? <Employee />
     : activeRole === 'manager'
@@ -1353,46 +1473,29 @@ export default function IncomeDashboardPage() {
       : <HrAdmin isHr={session.user?.role === 'hr'} onRequireLogin={() => setLoginModalOpen(true)} />;
 
   return (
-    <div className="space-y-7">
-      {!authenticated ? (
-        <>
-          <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-4 shadow-sm">
-            <Link to="/" className="flex items-center gap-3">
-              <span className="rounded-xl bg-indigo-600 p-2.5 text-white"><BrainCircuit size={21} /></span>
-              <span><b className="block text-sm">AI CompHub</b><small className="text-slate-500">Compensation intelligence</small></span>
-            </Link>
-            <div className="flex items-center gap-2">
-              <Link to="/login" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">Đăng nhập</Link>
-            </div>
-          </header>
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-950">Chế độ xem thử · Số liệu hiển thị là dữ liệu minh họa. Đăng nhập để truy cập đúng menu và dữ liệu theo vai trò.</div>
-          <nav aria-label="Xem thử theo vai trò" className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-2xl border bg-white p-1.5 shadow-sm">
-            {([['employee', 'Nhân viên'], ['manager', 'Quản lý'], ['hr', 'HR / Quản trị lương']] as [Role, string][]).map(([id, label]) => (
-              <button key={id} aria-current={previewRole === id ? 'page' : undefined} onClick={() => setPreviewRole(id)} className={'whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold ' + (previewRole === id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50')}>
-                {label}
-              </button>
-            ))}
-          </nav>
-          <nav aria-label="Phân hệ nhân sự" className="flex flex-wrap gap-2">
-            {[['/timekeeping', 'Chấm công'], ['/leave', 'Nghỉ phép & OT'], ['/contracts', 'Hợp đồng'], ['/benefits', 'Phúc lợi'], ['/payroll', 'Bảng lương']].map(([to, label]) => (
-              <Link key={to} to={to} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700">{label}</Link>
-            ))}
-          </nav>
-        </>
-      ) : (
-        <section className="rounded-2xl border border-indigo-100 bg-indigo-50 p-5">
-          <p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Không gian làm việc</p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-950">{displayedRole}</h1>
-          <p className="mt-1 text-sm text-slate-600">Menu và dữ liệu hiển thị theo quyền được cấp cho tài khoản của bạn.</p>
-        </section>
+    <div className="space-y-6">
+      {!authenticated && (
+        <header className="surface-card flex flex-wrap items-center justify-between gap-3 p-4">
+          <Link to="/" className="flex items-center gap-3">
+            <span className="rounded-xl bg-olive-800 p-1.5"><BrandLogo size={26} /></span>
+            <span><b className="block text-sm text-olive-950 dark:text-olive-50">{t('brand.name')}</b><small className="text-olive-500">{t('brand.tagline')}</small></span>
+          </Link>
+          <div className="flex items-center gap-2.5">
+            <ThemeLangControls />
+            <Link to="/login" className="btn-olive py-2 text-xs">{t('login.submitBtn')}</Link>
+          </div>
+        </header>
+      )}
+      {!authenticated && (
+        <nav className="surface-card flex w-fit gap-1 p-1.5">
+          {([['employee', t('role.employee')], ['manager', t('role.manager')], ['hr', t('role.hr')]] as [Role, string][]).map(([id, label]) => (
+            <button key={id} onClick={() => setPreviewRole(id)} className={`rounded-xl px-4 py-2 text-xs font-semibold ${previewRole === id ? 'bg-olive-800 text-white dark:bg-olive-500 dark:text-olive-950' : 'text-olive-500'}`}>
+              {label}
+            </button>
+          ))}
+        </nav>
       )}
       {content}
-      {!authenticated && (
-        <footer className="flex flex-wrap justify-between gap-2 border-t pt-5 text-xs text-slate-400">
-          <span>AI CompHub · Thu nhập công bằng, quyết định minh bạch</span>
-          <span className="inline-flex items-center gap-1"><ShieldCheck size={13} /> Quyết định cuối cùng thuộc về con người</span>
-        </footer>
-      )}
       {loginModalOpen && <LoginRequiredModal onClose={() => setLoginModalOpen(false)} />}
     </div>
   );

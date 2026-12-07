@@ -5,6 +5,7 @@ import { inferLevelFromExperience } from '../src/features/employees/utils/level.
 import { calculatePayrollTotals } from '../src/features/payroll/utils/payroll-calculator.ts';
 import { formatVnd } from '../src/utils/currency.ts';
 import { getPaginationWindow, paginateItems } from '../src/utils/pagination.ts';
+import { dictionaries, translate } from '../src/i18n/translate.ts';
 
 test('inferLevelFromExperience maps all experience thresholds correctly', () => {
   assert.equal(inferLevelFromExperience(null), 'Fresher');
@@ -92,4 +93,22 @@ test('getPaginationWindow renders compact numbered tokens with ellipsis', () => 
   assert.deepEqual(getPaginationWindow(1, 12), [1, 2, 3, 4, 5, 'ellipsis', 12]);
   assert.deepEqual(getPaginationWindow(6, 12), [1, 'ellipsis', 5, 6, 7, 'ellipsis', 12]);
   assert.deepEqual(getPaginationWindow(12, 12), [1, 'ellipsis', 8, 9, 10, 11, 12]);
+});
+
+test('i18n dictionaries vi and en have identical keys and working interpolation', () => {
+  const viKeys = Object.keys(dictionaries.vi).sort();
+  const enKeys = Object.keys(dictionaries.en).sort();
+  assert.deepEqual(enKeys, viKeys);
+  for (const key of viKeys) {
+    assert.ok(dictionaries.vi[key as keyof typeof dictionaries.vi].trim().length > 0, `Empty vi key: ${key}`);
+    assert.ok(dictionaries.en[key as keyof typeof dictionaries.en].trim().length > 0, `Empty en key: ${key}`);
+  }
+  assert.equal(
+    translate('en', 'pagination.showing', { start: 1, end: 10, total: 50, label: 'employees' }),
+    'Showing 1–10 of 50 employees',
+  );
+  assert.equal(
+    translate('vi', 'pagination.showing', { start: 1, end: 10, total: 50, label: 'nhân viên' }),
+    'Hiển thị 1–10 / 50 nhân viên',
+  );
 });

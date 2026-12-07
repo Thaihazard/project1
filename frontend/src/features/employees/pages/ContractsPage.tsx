@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Pagination, usePagination } from '@/components/ui/Pagination';
 import api from '@/lib/axios';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useTranslation } from '@/store/useLocaleStore';
 
 interface Contract {
   id: string;
@@ -20,6 +21,7 @@ const money = (value: number) => new Intl.NumberFormat('vi-VN').format(value) + 
 
 export default function ContractsPage() {
   const user = useAuthStore((state) => state.user);
+  const { t, locale } = useTranslation();
   const isHr = user?.role === 'hr';
   const client = useQueryClient();
 
@@ -60,68 +62,70 @@ export default function ContractsPage() {
   const contractsPager = usePagination(query.data ?? [], 10);
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 p-6">
+    <main className="mx-auto max-w-6xl space-y-6">
       <header>
-        <Link to="/" className="text-sm text-indigo-700">← AI CompHub</Link>
-        <h1 className="mt-3 text-2xl font-bold">Hợp đồng lao động</h1>
-        <p className="mt-1 text-sm text-slate-500">Theo dõi loại hợp đồng, thời hạn và mức lương theo hợp đồng.</p>
+        <Link to="/" className="text-xs font-semibold text-olive-700 hover:underline dark:text-olive-300">{t('common.backHome')}</Link>
+        <h1 className="mt-2 text-2xl font-bold tracking-tight text-olive-950 dark:text-white">{t('contracts.title')}</h1>
+        <p className="mt-1 text-sm text-olive-500 dark:text-olive-400">
+          {locale === 'en' ? 'Track contract types, effective terms, and contractual base salaries.' : 'Theo dõi loại hợp đồng, thời hạn và mức lương theo hợp đồng.'}
+        </p>
       </header>
 
       {isHr && (
-        <form onSubmit={submit} className="grid gap-3 rounded-2xl border bg-white p-5 md:grid-cols-3">
-          <h2 className="font-semibold md:col-span-3">Tạo hồ sơ hợp đồng</h2>
-          <label className="text-sm">Mã nhân viên
-            <input required value={employeeId} onChange={(event) => setEmployeeId(event.target.value)} placeholder="EMP-1001" className="mt-1 block w-full rounded-lg border p-2" />
+        <form onSubmit={submit} className="surface-card grid gap-3 p-5 md:grid-cols-3">
+          <h2 className="font-bold text-olive-950 dark:text-white md:col-span-3">{locale === 'en' ? 'Create Employment Contract' : 'Tạo hồ sơ hợp đồng'}</h2>
+          <label className="text-sm font-medium">{locale === 'en' ? 'Employee ID' : 'Mã nhân viên'}
+            <input required value={employeeId} onChange={(event) => setEmployeeId(event.target.value)} placeholder="EMP-1001" className="mt-1 block w-full rounded-xl border p-2.5 text-sm" />
           </label>
-          <label className="text-sm">Loại hợp đồng
-            <select value={contractType} onChange={(event) => setContractType(event.target.value)} className="mt-1 block w-full rounded-lg border p-2">
+          <label className="text-sm font-medium">{locale === 'en' ? 'Contract Type' : 'Loại hợp đồng'}
+            <select value={contractType} onChange={(event) => setContractType(event.target.value)} className="mt-1 block w-full rounded-xl border p-2.5 text-sm">
               <option>Fixed-term</option>
               <option>Indefinite</option>
               <option>Probation</option>
               <option>Seasonal</option>
             </select>
           </label>
-          <label className="text-sm">Lương theo hợp đồng
-            <input required type="number" min="1" value={baseSalary} onChange={(event) => setBaseSalary(event.target.value)} className="mt-1 block w-full rounded-lg border p-2" />
+          <label className="text-sm font-medium">{locale === 'en' ? 'Base Salary (VND)' : 'Lương theo hợp đồng'}
+            <input required type="number" min="1" value={baseSalary} onChange={(event) => setBaseSalary(event.target.value)} className="mt-1 block w-full rounded-xl border p-2.5 text-sm" />
           </label>
-          <label className="text-sm">Ngày bắt đầu
-            <input required type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="mt-1 block w-full rounded-lg border p-2" />
+          <label className="text-sm font-medium">{locale === 'en' ? 'Start Date' : 'Ngày bắt đầu'}
+            <input required type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="mt-1 block w-full rounded-xl border p-2.5 text-sm" />
           </label>
-          <label className="text-sm">Ngày kết thúc (nếu có)
-            <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="mt-1 block w-full rounded-lg border p-2" />
+          <label className="text-sm font-medium">{locale === 'en' ? 'End Date (optional)' : 'Ngày kết thúc (nếu có)'}
+            <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="mt-1 block w-full rounded-xl border p-2.5 text-sm" />
           </label>
           <div className="flex items-end">
-            <button disabled={create.isPending} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">Lưu hợp đồng</button>
+            <button disabled={create.isPending} className="btn-olive w-full">{locale === 'en' ? 'Save Contract' : 'Lưu hợp đồng'}</button>
           </div>
-          {create.isError && <p role="alert" className="text-sm text-rose-700 md:col-span-3">Không tạo được hợp đồng; kiểm tra mã nhân viên và dữ liệu.</p>}
+          {create.isError && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400 md:col-span-3">Unable to create contract.</p>}
         </form>
       )}
 
-      <section className="overflow-hidden rounded-2xl border bg-white">
+      <section className="surface-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500">
+            <thead className="table-head-olive">
               <tr>
-                <th className="p-4">Nhân viên</th>
-                <th className="p-4">Loại hợp đồng</th>
-                <th className="p-4">Thời hạn</th>
-                <th className="p-4">Lương theo hợp đồng</th>
-                <th className="p-4">Trạng thái</th>
+                <th className="p-4">{t('common.employee')}</th>
+                <th className="p-4">{locale === 'en' ? 'Contract Type' : 'Loại hợp đồng'}</th>
+                <th className="p-4">{locale === 'en' ? 'Term' : 'Thời hạn'}</th>
+                <th className="p-4">{locale === 'en' ? 'Contract Salary' : 'Lương theo hợp đồng'}</th>
+                <th className="p-4">{t('common.status')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y">
+            <tbody className="divide-y divide-olive-100 dark:divide-olive-800">
               {contractsPager.items.map((item) => (
-                <tr key={item.id}>
+                <tr key={item.id} className="transition-colors hover:bg-olive-50/70 dark:hover:bg-olive-800/40">
                   <td className="p-4">
-                    {item.employeeName}
-                    <small className="block text-slate-500">{item.employeeId}</small>
+                    <b className="text-olive-950 dark:text-white">{item.employeeName}</b>
+                    <small className="block text-olive-400">{item.employeeId}</small>
                   </td>
                   <td className="p-4">{item.contractType}</td>
-                  <td className="p-4">{item.startDate} – {item.endDate ?? 'Không thời hạn'}</td>
-                  <td className="p-4">{money(item.baseSalary)}</td>
+                  <td className="p-4 tabular-nums">{item.startDate} – {item.endDate ?? (locale === 'en' ? 'Indefinite' : 'Không thời hạn')}</td>
+                  <td className="p-4 font-semibold tabular-nums text-olive-700 dark:text-olive-300">{money(item.baseSalary)}</td>
                   <td className="p-4">
-                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${item.status === 'active' ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
-                      {item.status === 'active' ? 'Hiệu lực' : item.status === 'terminated' ? 'Đã chấm dứt' : item.status}
+                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${item.status === 'active' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' : 'bg-olive-100 text-olive-600 dark:bg-olive-800 dark:text-olive-300'}`}>
+                      {item.status === 'active' ? t('status.active') : item.status === 'terminated' ? t('status.terminated') : item.status}
                     </span>
                   </td>
                 </tr>
@@ -129,7 +133,7 @@ export default function ContractsPage() {
             </tbody>
           </table>
         </div>
-        {!query.isLoading && !query.data?.length && <p className="p-8 text-center text-sm text-slate-500">Chưa có hợp đồng.</p>}
+        {!query.isLoading && !query.data?.length && <p className="p-8 text-center text-sm text-olive-400">{locale === 'en' ? 'No contracts found.' : 'Chưa có hợp đồng.'}</p>}
         <Pagination
           currentPage={contractsPager.page}
           totalPages={contractsPager.totalPages}
@@ -139,7 +143,7 @@ export default function ContractsPage() {
           endItem={contractsPager.endItem}
           onPageChange={contractsPager.setPage}
           onPageSizeChange={contractsPager.setPageSize}
-          itemLabel="hợp đồng"
+          itemLabel={t('pagination.contracts')}
         />
       </section>
     </main>

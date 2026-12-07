@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useTranslation } from '@/store/useLocaleStore';
 import { getPaginationWindow, paginateItems } from '@/utils/pagination';
 
 export interface PaginationProps {
@@ -50,29 +51,31 @@ export function Pagination({
   onPageChange,
   onPageSizeChange,
   pageSizeOptions = [10, 20, 50],
-  itemLabel = 'mục',
+  itemLabel,
 }: PaginationProps) {
+  const { t } = useTranslation();
   if (totalItems === 0) return null;
 
   const tokens = getPaginationWindow(currentPage, totalPages);
+  const resolvedLabel = itemLabel ?? t('pagination.items');
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/60 px-4 py-3 text-xs text-slate-600">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-olive-200/80 bg-olive-50/70 px-4 py-3 text-xs text-olive-500 dark:border-olive-800 dark:bg-olive-950/60 dark:text-olive-400">
       <div className="flex flex-wrap items-center gap-3">
-        <span>
-          Hiển thị <b className="text-slate-900">{startItem}–{endItem}</b> / <b className="text-slate-900">{totalItems}</b> {itemLabel}
+        <span className="tabular-nums">
+          {t('pagination.showing', { start: startItem, end: endItem, total: totalItems, label: resolvedLabel })}
         </span>
         {onPageSizeChange && (
           <label className="inline-flex items-center gap-1.5">
-            <span>Số dòng:</span>
+            <span>{t('pagination.rowsPerPage')}</span>
             <select
-              aria-label="Số dòng mỗi trang"
+              aria-label={t('pagination.rowsPerPage')}
               value={pageSize}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-800"
+              className="rounded-lg border px-2 py-1 text-xs font-semibold"
             >
               {pageSizeOptions.map((size) => (
-                <option key={size} value={size}>{size} / trang</option>
+                <option key={size} value={size}>{t('pagination.perPage', { size })}</option>
               ))}
             </select>
           </label>
@@ -80,21 +83,21 @@ export function Pagination({
       </div>
 
       {totalPages > 1 && (
-        <nav aria-label="Điều hướng phân trang" className="flex items-center gap-1">
+        <nav aria-label="Pagination" className="flex items-center gap-1">
           <button
             type="button"
             disabled={currentPage <= 1}
             onClick={() => onPageChange(currentPage - 1)}
-            aria-label="Trang trước"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label={t('pagination.prev')}
+            className="inline-flex items-center gap-1 rounded-lg border border-olive-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-olive-700 transition hover:border-olive-400 hover:bg-olive-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-200 dark:hover:border-olive-500"
           >
             <ChevronLeft size={14} />
-            <span className="hidden sm:inline">Trước</span>
+            <span className="hidden sm:inline">{t('pagination.prev')}</span>
           </button>
 
           {tokens.map((token, idx) =>
             token === 'ellipsis' ? (
-              <span key={`ellipsis-${idx}`} className="px-2 py-1 text-slate-400 select-none">
+              <span key={`ellipsis-${idx}`} className="select-none px-2 py-1 text-olive-400">
                 …
               </span>
             ) : (
@@ -103,10 +106,10 @@ export function Pagination({
                 type="button"
                 aria-current={token === currentPage ? 'page' : undefined}
                 onClick={() => onPageChange(token)}
-                className={`min-w-[30px] rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                className={`min-w-[30px] rounded-lg px-2.5 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
                   token === currentPage
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50 hover:text-indigo-700'
+                    ? 'bg-olive-800 text-olive-50 shadow-sm dark:bg-olive-500 dark:text-olive-950'
+                    : 'border border-olive-200 bg-white text-olive-700 hover:border-olive-400 hover:bg-olive-100 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-200 dark:hover:border-olive-500'
                 }`}
               >
                 {token}
@@ -118,10 +121,10 @@ export function Pagination({
             type="button"
             disabled={currentPage >= totalPages}
             onClick={() => onPageChange(currentPage + 1)}
-            aria-label="Trang sau"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label={t('pagination.next')}
+            className="inline-flex items-center gap-1 rounded-lg border border-olive-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-olive-700 transition hover:border-olive-400 hover:bg-olive-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-200 dark:hover:border-olive-500"
           >
-            <span className="hidden sm:inline">Sau</span>
+            <span className="hidden sm:inline">{t('pagination.next')}</span>
             <ChevronRight size={14} />
           </button>
         </nav>
