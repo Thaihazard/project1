@@ -123,8 +123,6 @@ class SalaryModelTrainer:
         for metric, value in metrics.items():
             print(f"  {metric}: {value:.4f}")
 
-        # Keep holdout metrics tied to the evaluation model, then refit the deployable
-        # artifact on every complete labeled row.
         pipeline = SalaryPipelineFactory.create_pipeline(
             make_regressor(selected_model, self.random_state),
             rare_threshold=self.rare_threshold,

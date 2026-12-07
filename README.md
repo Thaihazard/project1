@@ -60,6 +60,7 @@ Dữ liệu CSV về lương mặc định chỉ lưu trên máy vì cần xác 
    source venv/bin/activate
    ```
 3. Cài các thư viện cần thiết:
+
    ```bash
    pip install -r requirements.txt
    ```
@@ -111,6 +112,7 @@ Chỉnh `.env` cục bộ ở thư mục gốc dự án. Không commit file này
    File dự đoán phải có đủ 19 cột: `Age`, `Gender`, `Education Level`, `Job Title`, `Years of Experience`, `Education_Ordinal`, `Career_Start_Age`, `Seniority_Level`, `Job_Family`, `sim_avg_hours_per_week`, `sim_projects_completed`, `sim_years_at_company`, `sim_num_job_changes`, `sim_employment_type`, `sim_work_mode`, `sim_absence_days_per_month`, `sim_location_cost_level`, `sim_company_size` và `sim_industry`. Mỗi dòng phải có giá trị hợp lệ ở tất cả các cột; pipeline kiểm tra các cặp biến dẫn xuất và một số giới hạn hợp lý trước khi dự đoán. Chỉ nạp model `.pkl` đáng tin cậy do dự án tạo. Kết quả giữ lại các cột đầu vào và thêm `Predicted_Salary`.
 
 3. **Tạo biểu đồ đánh giá và giải thích:**
+
    ```bash
    python explainability.py
    ```
@@ -118,8 +120,13 @@ Chỉnh `.env` cục bộ ở thư mục gốc dự án. Không commit file này
    Lệnh này dùng holdout đã lưu trong model artifact để tạo `output/predicted_vs_actual.png` và `output/feature_importance_shap.png`.
 
 4. **Chạy bộ test tự động:**
+
    ```bash
    pytest
    ```
 
    Các test sử dụng dữ liệu dự án cần có file CSV cục bộ.
+
+   \*\*\*thuật toán dạng cây
+   mỗi node lưu số lượng mẫu rơi vào giá trị lá(ví dụ >=9$ có 3 mẫu rơi vào)
+   giá trị nền = (giá trị lá\*số mẫu)/tổng số mẫu

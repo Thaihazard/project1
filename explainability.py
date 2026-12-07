@@ -107,7 +107,6 @@ class SalaryExplainer:
         cleaner = self.evaluation_pipeline.named_steps['cleaner']
         X = cleaner.transform(X)
 
-        # Lấy preprocessor và regressor bên trong TransformedTargetRegressor.
         transformed_model = self.evaluation_pipeline.named_steps['model']
         inner_pipeline = transformed_model.regressor_
         preprocessor = inner_pipeline.named_steps['preprocessor']
@@ -127,10 +126,10 @@ class SalaryExplainer:
             explainer = shap.LinearExplainer(regressor, X_transformed)
             shap_values = explainer.shap_values(X_transformed)
         else:
-            # Dùng KernelExplainer với dữ liệu nền (background) được lấy mẫu để giảm thời gian tính.
+
             bg_data = shap.sample(X_transformed, min(50, X_transformed.shape[0]))
             explainer = shap.KernelExplainer(regressor.predict, bg_data)
-            # Chỉ giải thích tối đa 50 mẫu để giảm thời gian tính.
+            
             X_eval = X_transformed[:50]
             shap_values = explainer.shap_values(X_eval)
             return shap_values, feature_names
