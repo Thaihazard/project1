@@ -185,7 +185,7 @@ function Employee() {
 
   const derivedFamily = meta?.titleToFamily[form.jobTitle];
   const derivedSeniority = meta?.titleToSeniority[form.jobTitle];
-  const maxYearsExp = Math.max(0, Math.min(45, +(form.age - 18).toFixed(1)));
+  const maxYearsExp = Math.max(0, +(form.age - 18).toFixed(1));
   const derivedStartAge = Math.max(18, +(form.age - form.yearsOfExperience).toFixed(1));
 
   const topContributions = (aiPrediction.data?.contributions ?? []).slice(0, 8);

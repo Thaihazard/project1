@@ -51,6 +51,12 @@ const blankForm: NewEmployee = {
 function getErrorMessage(error: unknown) {
   const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
   if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((item) => (item && typeof item === 'object' && 'msg' in item ? String((item as { msg: unknown }).msg) : String(item)))
+      .filter(Boolean);
+    if (msgs.length) return msgs.join(' · ');
+  }
   if (detail && typeof detail === 'object' && 'errors' in detail && Array.isArray(detail.errors)) {
     return detail.errors.join(' · ');
   }

@@ -1,12 +1,13 @@
 ﻿import csv
 import io
+import logging
 import secrets
 from datetime import date
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +33,7 @@ from app.services.employee_level import infer_level_from_experience, resolve_emp
 from app.services.payroll_calculator import recalculate_slip
 
 router = APIRouter(prefix="/employees", tags=["employees"])
+logger = logging.getLogger(__name__)
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_IMPORT_ROWS = 500
 REQUIRED_IMPORT_COLUMNS = {"full_name", "email", "title", "department", "base_salary"}
@@ -115,15 +117,35 @@ def make_employee_and_user(payload: EmployeeCreate) -> tuple[Employee, User]:
 
 
 async def ensure_emails_available(db: AsyncSession, emails: list[str], exclude_employee_id: str | None = None) -> None:
-    emp_stmt = select(Employee.email).where(func.lower(Employee.email).in_(emails))
-    user_stmt = select(User.email).where(func.lower(User.email).in_(emails))
+    normalized = [e.strip().lower() for e in emails if e and e.strip()]
+    if not normalized:
+        return
+    emp_stmt = select(Employee.id, Employee.email, Employee.is_active).where(func.lower(Employee.email).in_(normalized))
+    user_stmt = select(User.username, User.email).where(func.lower(User.email).in_(normalized))
     if exclude_employee_id:
         emp_stmt = emp_stmt.where(Employee.id != exclude_employee_id)
-        user_stmt = user_stmt.where(User.employee_id != exclude_employee_id)
-    employee_email = await db.scalar(emp_stmt.limit(1))
-    user_email = await db.scalar(user_stmt.limit(1))
-    if employee_email or user_email:
-        raise HTTPException(status.HTTP_409_CONFLICT, "One or more email addresses are already linked to an account")
+        user_stmt = user_stmt.where(or_(User.employee_id.is_(None), User.employee_id != exclude_employee_id))
+
+    emp_row = (await db.execute(emp_stmt.limit(1))).first()
+    if emp_row:
+        emp_id, emp_email, is_active = emp_row
+        if not is_active:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Email {emp_email} đang thuộc hồ sơ nhân viên đã nghỉ việc ({emp_id}). Hãy bấm 'Khôi phục' hồ sơ cũ hoặc dùng email khác.",
+            )
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Email {emp_email} đã được sử dụng bởi nhân viên {emp_id}.",
+        )
+
+    user_row = (await db.execute(user_stmt.limit(1))).first()
+    if user_row:
+        username, user_email = user_row
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Email {user_email} đã được liên kết với tài khoản '{username}'.",
+        )
 
 
 async def _record_salary_change(
@@ -187,6 +209,20 @@ async def employees(db: AsyncSession = Depends(get_db), user: User = Depends(req
     return await list_employees(db, user.employee_id if user.role == "manager" else None)
 
 
+def _raise_integrity_error(exc: IntegrityError, context: str) -> None:
+    logger.exception("Database IntegrityError during %s", context)
+    orig_msg = str(getattr(exc, "orig", exc)).lower()
+    if any(token in orig_msg for token in ("unique", "duplicate")):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Email hoặc mã nhân viên đã tồn tại trong hệ thống.",
+        ) from exc
+    raise HTTPException(
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+        f"Lỗi ràng buộc cơ sở dữ liệu khi {context}. Kiểm tra log backend để xem chi tiết.",
+    ) from exc
+
+
 @router.post("", response_model=EmployeeOut, status_code=status.HTTP_201_CREATED)
 async def create_employee(
     payload: EmployeeCreate,
@@ -195,10 +231,13 @@ async def create_employee(
 ) -> EmployeeOut:
     await ensure_emails_available(db, [payload.email])
     employee, account = make_employee_and_user(payload)
-    db.add_all(
-        [
-            employee,
-            account,
+    try:
+        # Flush parent Employee before dependent User and CompensationHistory (required by PostgreSQL FKs)
+        db.add(employee)
+        await db.flush()
+        db.add(account)
+        await db.flush()
+        db.add(
             EmployeeCompensationHistory(
                 id=f"CH-{uuid4().hex[:20].upper()}",
                 employee_id=employee.id,
@@ -206,14 +245,12 @@ async def create_employee(
                 effective_from=employee.hire_date or date.today(),
                 change_reason="Initial salary on employee creation",
                 changed_by=user.id,
-            ),
-        ]
-    )
-    try:
+            )
+        )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email or employee ID already exists") from exc
+        _raise_integrity_error(exc, "tạo hồ sơ nhân viên")
     await db.refresh(employee)
     return employee
 
@@ -341,28 +378,29 @@ async def import_employees(
 
     await ensure_emails_available(db, [employee.email for _, employee in parsed])
     records = [make_employee_and_user(employee) for _, employee in parsed]
-    db.add_all([record for pair in records for record in pair])
-    db.add_all(
-        [
-            EmployeeCompensationHistory(
-                id=f"CH-{uuid4().hex[:20].upper()}",
-                employee_id=employee.id,
-                base_salary=employee.base_salary,
-                effective_from=employee.hire_date or date.today(),
-                change_reason="Initial salary from employee CSV import",
-                changed_by=user.id,
-            )
-            for employee, _account in records
-        ]
-    )
     try:
+        # Flush parent Employees before dependent Users and CompensationHistory (PostgreSQL FK order)
+        db.add_all([employee for employee, _account in records])
+        await db.flush()
+        db.add_all([account for _employee, account in records])
+        await db.flush()
+        db.add_all(
+            [
+                EmployeeCompensationHistory(
+                    id=f"CH-{uuid4().hex[:20].upper()}",
+                    employee_id=employee.id,
+                    base_salary=employee.base_salary,
+                    effective_from=employee.hire_date or date.today(),
+                    change_reason="Initial salary from employee CSV import",
+                    changed_by=user.id,
+                )
+                for employee, _account in records
+            ]
+        )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "Some email addresses or generated employee IDs already exist; no rows were imported",
-        ) from exc
+        _raise_integrity_error(exc, "nhập CSV nhân viên")
     for employee, _user in records:
         await db.refresh(employee)
     return EmployeeImportResult(created_count=len(records), employees=[employee for employee, _user in records])
