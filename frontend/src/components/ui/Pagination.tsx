@@ -89,7 +89,7 @@ export function Pagination({
             disabled={currentPage <= 1}
             onClick={() => onPageChange(currentPage - 1)}
             aria-label={t('pagination.prev')}
-            className="inline-flex items-center gap-1 rounded-lg border border-olive-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-olive-700 transition hover:border-olive-400 hover:bg-olive-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-200 dark:hover:border-olive-500"
+            className="inline-flex items-center gap-1 rounded-lg border border-olive-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-olive-700 transition hover:border-moss-600/50 hover:bg-moss-50 hover:text-moss-800 disabled:cursor-not-allowed disabled:opacity-40 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-200 dark:hover:border-moss-400/60 dark:hover:bg-moss-950/60 dark:hover:text-moss-200"
           >
             <ChevronLeft size={14} />
             <span className="hidden sm:inline">{t('pagination.prev')}</span>
@@ -108,8 +108,8 @@ export function Pagination({
                 onClick={() => onPageChange(token)}
                 className={`min-w-[30px] rounded-lg px-2.5 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
                   token === currentPage
-                    ? 'bg-olive-800 text-olive-50 shadow-sm dark:bg-olive-500 dark:text-olive-950'
-                    : 'border border-olive-200 bg-white text-olive-700 hover:border-olive-400 hover:bg-olive-100 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-200 dark:hover:border-olive-500'
+                    ? 'bg-moss-600 text-white shadow-sm dark:bg-moss-400 dark:text-olive-950'
+                    : 'border border-olive-200 bg-white text-olive-700 hover:border-moss-600/50 hover:bg-moss-50 hover:text-moss-800 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-200 dark:hover:border-moss-400/60 dark:hover:bg-moss-950/60 dark:hover:text-moss-200'
                 }`}
               >
                 {token}
@@ -122,7 +122,7 @@ export function Pagination({
             disabled={currentPage >= totalPages}
             onClick={() => onPageChange(currentPage + 1)}
             aria-label={t('pagination.next')}
-            className="inline-flex items-center gap-1 rounded-lg border border-olive-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-olive-700 transition hover:border-olive-400 hover:bg-olive-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-200 dark:hover:border-olive-500"
+            className="inline-flex items-center gap-1 rounded-lg border border-olive-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-olive-700 transition hover:border-moss-600/50 hover:bg-moss-50 hover:text-moss-800 disabled:cursor-not-allowed disabled:opacity-40 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-200 dark:hover:border-moss-400/60 dark:hover:bg-moss-950/60 dark:hover:text-moss-200"
           >
             <span className="hidden sm:inline">{t('pagination.next')}</span>
             <ChevronRight size={14} />

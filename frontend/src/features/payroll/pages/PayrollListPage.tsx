@@ -281,10 +281,10 @@ export const PayrollListPage = () => {
                       <td className="p-4 font-bold tabular-nums text-olive-700 dark:text-olive-300">{money(slip.netSalary)}</td>
                       <td className="p-4"><PayrollStatusBadge status={slip.status} /></td>
                       <td className="space-x-2 whitespace-nowrap p-4">
-                        <button className="font-semibold text-olive-700 hover:underline dark:text-olive-300" onClick={() => setSelectedSlip(slip)}>{t('common.detail')}</button>
+                        <button className="rounded-lg border border-moss-600/30 bg-moss-50 px-2.5 py-1 text-xs font-semibold text-moss-800 transition hover:border-moss-600 hover:bg-moss-100 dark:border-moss-500/40 dark:bg-moss-950/60 dark:text-moss-200 dark:hover:bg-moss-900" onClick={() => setSelectedSlip(slip)}>{t('common.detail')}</button>
                         {isHr && slip.status === 'draft' && (
                           <button
-                            className="font-semibold text-olive-700 hover:underline dark:text-olive-200"
+                            className="rounded-lg border border-ochre-600/30 bg-ochre-50 px-2.5 py-1 text-xs font-semibold text-ochre-700 transition hover:border-ochre-600 hover:bg-ochre-100 dark:border-ochre-500/40 dark:bg-ochre-950/60 dark:text-ochre-300 dark:hover:bg-ochre-900"
                             onClick={() =>
                               setEditingSlip({
                                 id: slip.id,
@@ -297,7 +297,7 @@ export const PayrollListPage = () => {
                             {t('common.edit')}
                           </button>
                         )}
-                        <Link className="text-olive-400 hover:underline" to={`/payroll/${encodeURIComponent(slip.payPeriodId)}/detail`}>Period</Link>
+                        <Link className="text-xs font-semibold text-olive-500 transition hover:text-moss-700 hover:underline dark:hover:text-moss-300" to={`/payroll/${encodeURIComponent(slip.payPeriodId)}/detail`}>Period</Link>
                       </td>
                     </tr>
                   ))}

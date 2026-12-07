@@ -150,8 +150,8 @@ export default function LeaveManagementPage() {
                 onClick={() => setStatusFilter(key)}
                 className={`rounded-xl px-3 py-1.5 transition-colors ${
                   statusFilter === key
-                    ? 'bg-olive-900 text-olive-300 dark:bg-olive-500 dark:text-olive-950'
-                    : 'bg-olive-100 text-olive-600 hover:bg-olive-200 dark:bg-olive-800 dark:text-olive-300'
+                    ? 'bg-moss-600 text-white shadow-sm dark:bg-moss-400 dark:text-olive-950'
+                    : 'bg-olive-100 text-olive-700 hover:bg-moss-50 hover:text-moss-800 dark:bg-olive-800 dark:text-olive-300'
                 }`}
               >
                 {label}
@@ -230,7 +230,7 @@ export default function LeaveManagementPage() {
               {isManager && item.status === 'pending' && (
                 <>
                   <button disabled={decisionMutation.isPending} onClick={() => decisionMutation.mutate({ kind: 'leave', id: item.id, decision: 'rejected' })} className="btn-outline-olive py-1.5 text-xs">{t('common.reject')}</button>
-                  <button disabled={decisionMutation.isPending} onClick={() => decisionMutation.mutate({ kind: 'leave', id: item.id, decision: 'approved' })} className="btn-olive-dark py-1.5 text-xs">{t('common.approve')}</button>
+                  <button disabled={decisionMutation.isPending} onClick={() => decisionMutation.mutate({ kind: 'leave', id: item.id, decision: 'approved' })} className="btn-olive py-1.5 text-xs">{t('common.approve')}</button>
                 </>
               )}
             </div>
@@ -270,7 +270,7 @@ export default function LeaveManagementPage() {
               {isManager && item.status === 'pending' && (
                 <>
                   <button disabled={decisionMutation.isPending} onClick={() => decisionMutation.mutate({ kind: 'overtime', id: item.id, decision: 'rejected' })} className="btn-outline-olive py-1.5 text-xs">{t('common.reject')}</button>
-                  <button disabled={decisionMutation.isPending} onClick={() => decisionMutation.mutate({ kind: 'overtime', id: item.id, decision: 'approved' })} className="btn-olive-dark py-1.5 text-xs">{t('common.approve')}</button>
+                  <button disabled={decisionMutation.isPending} onClick={() => decisionMutation.mutate({ kind: 'overtime', id: item.id, decision: 'approved' })} className="btn-olive py-1.5 text-xs">{t('common.approve')}</button>
                 </>
               )}
             </div>

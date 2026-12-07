@@ -297,8 +297,8 @@ export default function TimekeepingPage() {
               onClick={() => setHrTab(tabKey)}
               className={`rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
                 hrTab === tabKey
-                  ? 'bg-olive-900 text-olive-300 shadow-sm dark:bg-olive-500 dark:text-olive-950'
-                  : 'text-olive-500 hover:bg-olive-50 dark:text-olive-400 dark:hover:bg-olive-800'
+                  ? 'bg-moss-600 text-white shadow-sm dark:bg-moss-400 dark:text-olive-950'
+                  : 'text-olive-600 hover:bg-moss-50 hover:text-moss-800 dark:text-olive-400 dark:hover:bg-olive-800'
               }`}
             >
               {label}
@@ -317,7 +317,7 @@ export default function TimekeepingPage() {
             <button disabled={!!todayRecord || checkIn.isPending} onClick={() => checkIn.mutate()} className="btn-olive">
               {todayRecord ? `${t('timekeeping.checkIn')}: ${todayRecord.checkInDisplay || formatServerTimeFallback(todayRecord.checkIn)}` : t('timekeeping.checkIn')}
             </button>
-            <button disabled={!todayRecord || !!todayRecord.checkOut || checkOut.isPending} onClick={() => checkOut.mutate()} className="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20 disabled:opacity-40">
+            <button disabled={!todayRecord || !!todayRecord.checkOut || checkOut.isPending} onClick={() => checkOut.mutate()} className="btn-olive-dark py-2.5">
               {todayRecord?.checkOut ? `${t('timekeeping.checkOut')}: ${todayRecord.checkOutDisplay || formatServerTimeFallback(todayRecord.checkOut)}` : t('timekeeping.checkOut')}
             </button>
           </div>
@@ -349,8 +349,8 @@ export default function TimekeepingPage() {
                     onClick={() => applyPreset(key)}
                     className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                       preset === key
-                        ? 'bg-olive-900 text-olive-300 shadow-sm dark:bg-olive-500 dark:text-olive-950'
-                        : 'border border-olive-200 bg-olive-50 text-olive-600 hover:border-olive-300 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-300'
+                        ? 'bg-moss-600 text-white shadow-sm dark:bg-moss-400 dark:text-olive-950'
+                        : 'border border-olive-200 bg-white text-olive-700 hover:border-moss-600/50 hover:bg-moss-50 hover:text-moss-800 dark:border-olive-700 dark:bg-olive-900 dark:text-olive-300 dark:hover:border-moss-400/50'
                     }`}
                   >
                     {label}

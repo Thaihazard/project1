@@ -592,7 +592,7 @@ export default function EmployeeAdminPage() {
                     <button
                       type="button"
                       onClick={() => { setEditing({ ...employee }); setEditLevelManual(false); }}
-                      className="font-semibold text-olive-700 hover:underline dark:text-olive-300"
+                      className="rounded-lg border border-moss-600/30 bg-moss-50 px-2.5 py-1 text-xs font-semibold text-moss-800 transition hover:border-moss-600 hover:bg-moss-100 dark:border-moss-500/40 dark:bg-moss-950/60 dark:text-moss-200 dark:hover:bg-moss-900"
                     >
                       {t('common.edit')}
                     </button>

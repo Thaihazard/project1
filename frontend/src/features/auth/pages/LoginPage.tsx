@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { login, loginWithFirebase } from '../api/login';
+import { BrandLogo } from '@/components/ui/BrandLogo';
 import { ThemeLangControls } from '@/components/ui/ThemeLangControls';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useTranslation } from '@/store/useLocaleStore';
@@ -91,7 +92,19 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center p-4 sm:p-8">
+    <div className="relative flex min-h-screen flex-col items-center justify-center px-4 pb-8 pt-20 sm:p-8">
+      <div className="absolute left-4 top-4 flex items-center gap-3 sm:left-6 sm:top-6">
+        <BrandLogo size={36} />
+        <div className="min-w-0">
+          <span className="block truncate text-base font-bold tracking-tight text-olive-950 dark:text-olive-50">
+            {t('brand.name')}
+          </span>
+          <span className="hidden truncate text-[11px] font-medium text-olive-600 dark:text-olive-400 sm:block">
+            {t('brand.tagline')}
+          </span>
+        </div>
+      </div>
+
       <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
         <ThemeLangControls />
       </div>
@@ -127,7 +140,7 @@ export default function LoginPage() {
 
           <label className="block text-xs font-semibold text-olive-700 dark:text-olive-200">
             {t('login.passwordLabel')}
-            <span className="mt-1.5 flex overflow-hidden rounded-xl border border-olive-200 bg-white focus-within:border-olive-600 focus-within:ring-2 focus-within:ring-olive-500/20 dark:border-olive-700 dark:bg-olive-950">
+            <span className="mt-1.5 flex overflow-hidden rounded-xl border border-olive-200 bg-white focus-within:border-moss-600 focus-within:ring-2 focus-within:ring-moss-500/20 dark:border-olive-700 dark:bg-olive-950 dark:focus-within:border-moss-400 dark:focus-within:ring-moss-400/20">
               <input
                 required
                 type={showPassword ? 'text' : 'password'}

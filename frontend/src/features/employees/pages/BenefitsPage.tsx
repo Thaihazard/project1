@@ -145,7 +145,7 @@ export default function BenefitsPage() {
                   <button
                     disabled={benefit.enrolled || enroll.isPending}
                     onClick={() => enroll.mutate(benefit.id)}
-                    className={benefit.enrolled ? 'btn-outline-olive py-1.5 text-xs' : 'btn-olive-dark py-1.5 text-xs'}
+                    className={benefit.enrolled ? 'btn-outline-olive py-1.5 text-xs' : 'btn-olive py-1.5 text-xs'}
                   >
                     {benefit.enrolled ? (locale === 'en' ? 'Enrolled' : 'Đã đăng ký') : (locale === 'en' ? 'Enroll' : 'Đăng ký')}
                   </button>
@@ -208,7 +208,7 @@ export default function BenefitsPage() {
                 {isHr && item.status === 'pending' && (
                   <>
                     <button onClick={() => decide.mutate({ id: item.id, decision: 'rejected' })} className="btn-outline-olive py-1.5 text-xs">{t('common.reject')}</button>
-                    <button onClick={() => decide.mutate({ id: item.id, decision: 'active' })} className="btn-olive-dark py-1.5 text-xs">{t('common.approve')}</button>
+                    <button onClick={() => decide.mutate({ id: item.id, decision: 'active' })} className="btn-olive py-1.5 text-xs">{t('common.approve')}</button>
                   </>
                 )}
               </div>

@@ -16,7 +16,7 @@
   input,
   select,
   textarea {
-    @apply border-olive-200 bg-white text-olive-900 placeholder:text-olive-400 focus:border-olive-600 focus:outline-none focus:ring-2 focus:ring-olive-500/20 dark:border-olive-700 dark:bg-olive-950 dark:text-olive-50 dark:placeholder:text-olive-500 dark:focus:border-olive-400 dark:focus:ring-olive-400/20;
+    @apply border-olive-200 bg-white text-olive-900 placeholder:text-olive-400 focus:border-moss-600 focus:outline-none focus:ring-2 focus:ring-moss-500/20 dark:border-olive-700 dark:bg-olive-950 dark:text-olive-50 dark:placeholder:text-olive-500 dark:focus:border-moss-400 dark:focus:ring-moss-400/20;
   }
 }
 
@@ -30,15 +30,15 @@
   }
 
   .btn-olive {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-olive-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-olive-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-olive-500 dark:text-olive-950 dark:hover:bg-olive-400;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-moss-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-moss-600/20 transition hover:bg-moss-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 disabled:saturate-50 disabled:shadow-none dark:bg-moss-400 dark:text-olive-950 dark:shadow-moss-400/15 dark:hover:bg-moss-300;
   }
 
   .btn-olive-dark {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-olive-900 px-4 py-2 text-sm font-semibold text-olive-50 transition hover:bg-olive-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-olive-700 dark:text-olive-50 dark:hover:bg-olive-600;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-ochre-600 px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-ochre-600/20 transition hover:bg-ochre-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 disabled:saturate-50 disabled:shadow-none dark:bg-ochre-400 dark:text-olive-950 dark:shadow-ochre-400/15 dark:hover:bg-ochre-300;
   }
 
   .btn-outline-olive {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-olive-200 bg-white px-3.5 py-2 text-sm font-semibold text-olive-800 transition hover:border-olive-400 hover:bg-olive-100/70 disabled:cursor-not-allowed disabled:opacity-50 dark:border-olive-700 dark:bg-olive-950 dark:text-olive-100 dark:hover:border-olive-500 dark:hover:bg-olive-800;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-moss-600/35 bg-white px-3.5 py-2 text-sm font-semibold text-moss-800 shadow-sm shadow-olive-900/5 transition hover:border-moss-600 hover:bg-moss-50 hover:text-moss-900 active:scale-[0.99] disabled:cursor-not-allowed disabled:border-olive-200 disabled:text-olive-400 disabled:opacity-50 disabled:shadow-none dark:border-moss-400/40 dark:bg-olive-900/90 dark:text-moss-200 dark:hover:border-moss-400 dark:hover:bg-moss-950/70 dark:hover:text-moss-100 dark:disabled:border-olive-700 dark:disabled:text-olive-500;
   }
 
   .table-head-olive {

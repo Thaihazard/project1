@@ -503,7 +503,7 @@ function Employee() {
               <span className="font-medium text-olive-700 dark:text-olive-200">
                 {t('dash.empAge')} <b className="float-right tabular-nums text-olive-700 dark:text-olive-300">{form.age}</b>
               </span>
-              <input disabled={!modelReady} type="range" min="18" max="65" value={form.age} onChange={(e) => updateNumeric('age', +e.target.value)} className="mt-3 w-full accent-olive-700 dark:accent-olive-400" />
+              <input disabled={!modelReady} type="range" min="18" max="65" value={form.age} onChange={(e) => updateNumeric('age', +e.target.value)} className="mt-3 w-full accent-moss-600 dark:accent-moss-400" />
             </label>
             <label className="block text-sm sm:col-span-2">
               <span className="font-medium text-olive-700 dark:text-olive-200">
@@ -512,7 +512,7 @@ function Employee() {
                   {form.yearsOfExperience} {locale === 'en' ? `yrs (Start age: ${derivedStartAge})` : `năm (Bắt đầu: ${derivedStartAge} tuổi · ≥18)`}
                 </b>
               </span>
-              <input disabled={!modelReady} type="range" min="0" max={maxYearsExp} step="0.5" value={Math.min(form.yearsOfExperience, maxYearsExp)} onChange={(e) => updateNumeric('yearsOfExperience', +e.target.value)} className="mt-2 w-full accent-olive-700 dark:accent-olive-400" />
+              <input disabled={!modelReady} type="range" min="0" max={maxYearsExp} step="0.5" value={Math.min(form.yearsOfExperience, maxYearsExp)} onChange={(e) => updateNumeric('yearsOfExperience', +e.target.value)} className="mt-2 w-full accent-moss-600 dark:accent-moss-400" />
             </label>
           </div>
 
@@ -876,7 +876,7 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
                       type="button"
                       disabled={predictingEmployeeId === m.employeeId}
                       onClick={() => runSingleAiMutation.mutate(m.employeeId)}
-                      className="rounded-lg border border-olive-300 bg-olive-100 px-3 py-1.5 text-xs font-semibold text-olive-800 transition hover:bg-olive-200 disabled:opacity-50 dark:border-olive-700 dark:bg-olive-800 dark:text-olive-200"
+                      className="rounded-lg border border-moss-600/35 bg-moss-50 px-3 py-1.5 text-xs font-semibold text-moss-800 transition hover:border-moss-600 hover:bg-moss-100 disabled:opacity-40 dark:border-moss-500/40 dark:bg-moss-950/70 dark:text-moss-200 dark:hover:bg-moss-900"
                     >
                       {predictingEmployeeId === m.employeeId ? '…' : t('dash.mgrPredictOne')}
                     </button>
@@ -888,7 +888,7 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
                         setProposalPct(String(suggested));
                         setProposalReason('');
                       }}
-                      className="rounded-lg bg-olive-800 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-olive-700 dark:bg-olive-500 dark:text-olive-950 dark:hover:bg-olive-400"
+                      className="rounded-lg bg-ochre-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-ochre-700 dark:bg-ochre-400 dark:text-olive-950 dark:hover:bg-ochre-300"
                     >
                       {m.hasPendingProposal ? t('dash.mgrProposeMore') : t('dash.mgrProposeSalary')}
                     </button>
@@ -1266,8 +1266,8 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
                   onClick={() => setVarianceFilter(key)}
                   className={`rounded-lg px-2.5 py-1 transition-colors ${
                     varianceFilter === key
-                      ? 'bg-olive-800 text-white shadow-sm dark:bg-olive-500 dark:text-olive-950'
-                      : 'text-olive-600 hover:text-olive-900 dark:text-olive-400 dark:hover:text-olive-100'
+                      ? 'bg-moss-600 text-white shadow-sm dark:bg-moss-400 dark:text-olive-950'
+                      : 'text-olive-600 hover:text-moss-700 dark:text-olive-400 dark:hover:text-moss-300'
                   }`}
                 >
                   {label}
@@ -1517,7 +1517,7 @@ export default function IncomeDashboardPage() {
       {!authenticated && (
         <nav className="surface-card flex w-fit gap-1 p-1.5">
           {([['employee', t('role.employee')], ['manager', t('role.manager')], ['hr', t('role.hr')]] as [Role, string][]).map(([id, label]) => (
-            <button key={id} onClick={() => setPreviewRole(id)} className={`rounded-xl px-4 py-2 text-xs font-semibold ${previewRole === id ? 'bg-olive-800 text-white dark:bg-olive-500 dark:text-olive-950' : 'text-olive-500'}`}>
+            <button key={id} onClick={() => setPreviewRole(id)} className={`rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${previewRole === id ? 'bg-moss-600 text-white shadow-sm dark:bg-moss-400 dark:text-olive-950' : 'text-olive-600 hover:text-moss-700 dark:text-olive-400'}`}>
               {label}
             </button>
           ))}

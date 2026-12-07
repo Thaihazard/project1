@@ -149,10 +149,10 @@ export default function RoleLayout() {
         to={item.to}
         end={item.end}
         className={({ isActive }) =>
-          `flex items-center gap-3 px-6 py-3 text-sm font-medium transition-colors ${
+          `flex items-center gap-3 border-l-[3px] px-5 py-3 text-sm font-medium transition-colors ${
             isActive
-              ? 'bg-olive-700 font-semibold text-white dark:bg-olive-800 dark:text-olive-50'
-              : 'text-olive-200/80 hover:bg-olive-700/40 hover:text-white dark:text-olive-400 dark:hover:bg-olive-900 dark:hover:text-olive-100'
+              ? 'border-moss-400 bg-olive-700/90 font-semibold text-white dark:border-moss-400 dark:bg-olive-800 dark:text-olive-50'
+              : 'border-transparent text-olive-200/80 hover:bg-olive-700/40 hover:text-white dark:text-olive-400 dark:hover:bg-olive-900 dark:hover:text-olive-100'
           }`
         }
       >
@@ -207,7 +207,7 @@ export default function RoleLayout() {
                   onClick={() => setMenuOpen((prev) => !prev)}
                   aria-expanded={menuOpen}
                   aria-haspopup="menu"
-                  className="inline-flex items-center gap-2 rounded-xl border border-olive-200 bg-white px-3.5 py-2 text-xs font-semibold text-olive-900 transition hover:border-olive-400 hover:bg-olive-50 dark:border-olive-700 dark:bg-olive-950 dark:text-olive-100 dark:hover:border-olive-500"
+                  className="inline-flex items-center gap-2 rounded-xl border border-olive-200 bg-white px-3.5 py-2 text-xs font-semibold text-olive-900 transition hover:border-moss-600/50 hover:bg-moss-50/70 dark:border-olive-700 dark:bg-olive-950 dark:text-olive-100 dark:hover:border-moss-400/60"
                 >
                   <span className="max-w-[160px] truncate">{user.name}</span>
                   <span className="hidden text-olive-400 sm:inline">· {roleLabel}</span>
@@ -259,8 +259,8 @@ export default function RoleLayout() {
                   className={({ isActive }) =>
                     `inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
                       isActive
-                        ? 'bg-olive-800 text-white dark:bg-olive-500 dark:text-olive-950'
-                        : 'text-olive-600 hover:bg-olive-100 dark:text-olive-400 dark:hover:bg-olive-800'
+                        ? 'bg-moss-600 text-white shadow-sm dark:bg-moss-400 dark:text-olive-950'
+                        : 'text-olive-600 hover:bg-moss-50 hover:text-moss-800 dark:text-olive-400 dark:hover:bg-olive-800'
                     }`
                   }
                 >
