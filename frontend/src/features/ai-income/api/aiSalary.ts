@@ -64,6 +64,7 @@ export interface AIMetadata {
   jobTitles: string[];
   titleToFamily: Record<string, string>;
   titleToSeniority: Record<string, number>;
+  titlesByDepartment: Record<string, string[]>;
   categories: Record<string, string[]>;
   fieldLabels: Record<string, string>;
   message: string | null;
@@ -150,6 +151,7 @@ export interface TeamMemberInsight {
   changePercent: number | null;
   flag: string;
   hasPendingProposal: boolean;
+  topFactors: FeatureContribution[];
 }
 
 export interface TeamInsights {
@@ -165,6 +167,24 @@ export interface TeamInsights {
   inRangeCount: number;
   overpaidCount: number;
   members: TeamMemberInsight[];
+}
+
+export interface TeamPredictResult {
+  totalTeamMembers: number;
+  predictedCount: number;
+  failedCount: number;
+  errors: Array<{ employeeId: string; detail: string }>;
+  insights: TeamInsights;
+}
+
+export interface EmployeeSinglePredictResult {
+  employeeId: string;
+  employeeName: string;
+  department: string;
+  title: string;
+  currentSalary: number;
+  flag: string;
+  prediction: SalaryPrediction;
 }
 
 export interface RetrainStatus {
@@ -224,6 +244,16 @@ export async function getTeamInsights(): Promise<TeamInsights> {
 
 export async function runCompanyPredictions(): Promise<CompanyPredictResult> {
   const { data } = await api.post<CompanyPredictResult>('/ai-salary/predict-company');
+  return data;
+}
+
+export async function runTeamPredictions(): Promise<TeamPredictResult> {
+  const { data } = await api.post<TeamPredictResult>('/ai-salary/predict-team');
+  return data;
+}
+
+export async function predictEmployeeSalary(employeeId: string): Promise<EmployeeSinglePredictResult> {
+  const { data } = await api.post<EmployeeSinglePredictResult>(`/ai-salary/predict-employee/${encodeURIComponent(employeeId)}`);
   return data;
 }
 

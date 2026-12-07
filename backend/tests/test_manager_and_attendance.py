@@ -6,8 +6,14 @@ from datetime import date, datetime, timezone
 import pytest
 from pydantic import ValidationError
 
-from app.core.departments import FIXED_DEPARTMENTS, is_employee_in_manager_team
+from app.core.departments import (
+    FIXED_DEPARTMENTS,
+    group_titles_by_department,
+    is_employee_in_manager_team,
+    map_job_family_to_department,
+)
 from app.models.employee import Employee
+from app.schemas.ai import AIMetadataOutput, AIPredictOutput, EmployeeSinglePredictOut, TeamInsightsOut, TeamPredictResultOut
 from app.schemas.attendance import AttendanceOut, to_vn_datetime
 from app.schemas.employee import EmployeeCreate, EmployeeUpdate
 from app.schemas.payroll import PayrollProposalCreate
@@ -142,3 +148,96 @@ def test_payroll_proposal_create_validation() -> None:
             proposed_change_percent=10.0,
             reason="abc",  # shorter than min_length=4
         )
+
+
+def test_department_job_title_grouping_and_mapping() -> None:
+    assert map_job_family_to_department("Engineering") == "Engineering"
+    assert map_job_family_to_department("Data") == "Data Platform"
+    assert map_job_family_to_department("Product") == "Product"
+    assert map_job_family_to_department("Design") == "Product"
+    assert map_job_family_to_department("Marketing") == "Business Operations"
+    assert map_job_family_to_department("HR") == "Business Operations"
+
+    titles = [
+        "Software Engineer",
+        "Senior Software Engineer",
+        "Data Analyst",
+        "Product Manager",
+        "UX Designer",
+        "Financial Analyst",
+        "Marketing Manager",
+    ]
+    t2f = {
+        "Software Engineer": "Engineering",
+        "Senior Software Engineer": "Engineering",
+        "Data Analyst": "Data",
+        "Product Manager": "Product",
+        "UX Designer": "Design",
+        "Financial Analyst": "Finance",
+        "Marketing Manager": "Marketing",
+    }
+    grouped = group_titles_by_department(titles, t2f)
+    assert set(grouped.keys()) == set(FIXED_DEPARTMENTS)
+    assert grouped["Engineering"] == ["Senior Software Engineer", "Software Engineer"]
+    assert grouped["Data Platform"] == ["Data Analyst"]
+    assert grouped["Product"] == ["Product Manager", "UX Designer"]
+    assert grouped["Business Operations"] == ["Financial Analyst", "Marketing Manager"]
+
+    # Fallback when ML model has no titles yet still covers all 4 departments
+    fallback_grouped = group_titles_by_department([], {})
+    assert set(fallback_grouped.keys()) == set(FIXED_DEPARTMENTS)
+    for dept in FIXED_DEPARTMENTS:
+        assert len(fallback_grouped[dept]) >= 3
+
+
+def test_manager_ai_prediction_schemas_serialize_camel_case() -> None:
+    meta = AIMetadataOutput(
+        service_available=True,
+        model_loaded=True,
+        titles_by_department={"Engineering": ["Software Engineer"]},
+    )
+    assert meta.model_dump(by_alias=True)["titlesByDepartment"] == {"Engineering": ["Software Engineer"]}
+
+    pred = AIPredictOutput(
+        min_salary=22_000_000,
+        median_salary=25_000_000,
+        max_salary=28_000_000,
+        change_percent=13.6,
+        model_version="ml_catboost",
+        explanation_method="SHAP",
+        contributions=[],
+        disclaimer="Tham khảo",
+    )
+    single = EmployeeSinglePredictOut(
+        employee_id="EMP-1005",
+        employee_name="Nguyen Van A",
+        department="Engineering",
+        title="Software Engineer",
+        current_salary=22_000_000,
+        flag="Underpaid",
+        prediction=pred,
+    )
+    assert single.model_dump(by_alias=True)["employeeId"] == "EMP-1005"
+
+    team_res = TeamPredictResultOut(
+        total_team_members=4,
+        predicted_count=4,
+        failed_count=0,
+        insights=TeamInsightsOut(
+            manager_id="EMP-1001",
+            manager_name="Manager Eng",
+            department="Engineering",
+            team_size=4,
+            average_kpi=88.5,
+            pending_proposals_count=1,
+            pending_leave_count=0,
+            pending_overtime_count=1,
+            underpaid_count=1,
+            in_range_count=3,
+            overpaid_count=0,
+            members=[],
+        ),
+    )
+    dumped = team_res.model_dump(by_alias=True)
+    assert dumped["totalTeamMembers"] == 4
+    assert dumped["predictedCount"] == 4

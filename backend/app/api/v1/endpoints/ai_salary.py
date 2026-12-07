@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.departments import manager_team_filter
+from app.core.departments import is_employee_in_manager_team, manager_team_filter
 from app.models.ai_prediction import AIPrediction
 from app.models.employee import Employee
 from app.models.leave import LeaveRequest
@@ -23,12 +23,14 @@ from app.schemas.ai import (
     AIPredictInput,
     AIPredictOutput,
     CompanyPredictResultOut,
+    EmployeeSinglePredictOut,
     EmployeeVarianceOut,
     FeatureContribution,
     HRInsightsOut,
     RetrainStatusOut,
     TeamInsightsOut,
     TeamMemberInsightOut,
+    TeamPredictResultOut,
 )
 from app.services.ai_engine import salary_prediction_service
 from app.services.employee_level import employee_to_ml_predict_body
@@ -268,17 +270,7 @@ async def get_hr_insights(
     return await _build_hr_insights(db)
 
 
-@router.get("/team-insights", response_model=TeamInsightsOut)
-async def get_team_insights(
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("manager")),
-) -> TeamInsightsOut:
-    if not user.employee_id:
-        raise HTTPException(status_code=404, detail="Tài khoản Manager chưa được liên kết với hồ sơ nhân sự.")
-    manager = await db.get(Employee, user.employee_id)
-    if manager is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ Manager.")
-
+async def _build_team_insights(db: AsyncSession, manager: Employee) -> TeamInsightsOut:
     team_members = list(
         await db.scalars(
             select(Employee)
@@ -380,6 +372,14 @@ async def get_team_insights(
         else:
             flag = "Chưa có AI"
 
+        top_factors: list[FeatureContribution] = []
+        if pred and pred.explanation_json:
+            for raw_item in pred.explanation_json[:5]:
+                try:
+                    top_factors.append(FeatureContribution(**raw_item))
+                except Exception:
+                    continue
+
         hist = kpi_hist_by_emp.get(emp.id, [])
         if not hist:
             hist = [round(float(emp.kpi_score), 1)]
@@ -403,6 +403,7 @@ async def get_team_insights(
                 change_percent=delta_pct,
                 flag=flag,
                 has_pending_proposal=emp.id in pending_prop_emp_ids,
+                top_factors=top_factors,
             )
         )
 
@@ -420,6 +421,128 @@ async def get_team_insights(
         in_range_count=in_range,
         overpaid_count=overpaid,
         members=items,
+    )
+
+
+@router.get("/team-insights", response_model=TeamInsightsOut)
+async def get_team_insights(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+) -> TeamInsightsOut:
+    if not user.employee_id:
+        raise HTTPException(status_code=404, detail="Tài khoản Manager chưa được liên kết với hồ sơ nhân sự.")
+    manager = await db.get(Employee, user.employee_id)
+    if manager is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ Manager.")
+    return await _build_team_insights(db, manager)
+
+
+@router.post("/predict-team", response_model=TeamPredictResultOut)
+async def predict_team_salaries(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+) -> TeamPredictResultOut:
+    if not user.employee_id:
+        raise HTTPException(status_code=404, detail="Tài khoản Manager chưa được liên kết với hồ sơ nhân sự.")
+    manager = await db.get(Employee, user.employee_id)
+    if manager is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ Manager.")
+
+    team_members = list(
+        await db.scalars(
+            select(Employee)
+            .where(manager_team_filter(manager), Employee.is_active.is_(True))
+            .order_by(Employee.full_name)
+        )
+    )
+    if not team_members:
+        raise HTTPException(status_code=404, detail="Không có nhân viên đang làm việc trong phòng ban để dự đoán.")
+
+    items = [
+        {"employee_id": emp.id, "payload": employee_to_ml_predict_body(emp)}
+        for emp in team_members
+    ]
+    batch_response = await salary_prediction_service.predict_batch(items)
+    raw_results = batch_response.get("results", [])
+    raw_errors = batch_response.get("errors", [])
+
+    for entry in raw_results:
+        emp_id = entry["employee_id"]
+        pred = AIPredictOutput(**entry["prediction"])
+        db.add(
+            AIPrediction(
+                id=f"AIP-{uuid4().hex[:20].upper()}",
+                employee_id=emp_id,
+                created_by=user.id,
+                input_features=pred.resolved_features,
+                predicted_min=pred.min_salary,
+                predicted_median=pred.median_salary,
+                predicted_max=pred.max_salary,
+                change_percent=pred.change_percent,
+                model_version=pred.model_version,
+                explanation_method=pred.explanation_method,
+                explanation_json=[item.model_dump(mode="json") for item in pred.contributions],
+            )
+        )
+    await db.commit()
+    insights = await _build_team_insights(db, manager)
+    return TeamPredictResultOut(
+        total_team_members=len(team_members),
+        predicted_count=len(raw_results),
+        failed_count=len(raw_errors),
+        errors=[{"employeeId": str(e.get("employee_id", "")), "detail": str(e.get("detail", ""))} for e in raw_errors],
+        insights=insights,
+    )
+
+
+@router.post("/predict-employee/{employee_id}", response_model=EmployeeSinglePredictOut)
+async def predict_single_employee_salary(
+    employee_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("manager", "hr")),
+) -> EmployeeSinglePredictOut:
+    employee = await db.get(Employee, employee_id)
+    if employee is None or not employee.is_active:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên đang làm việc.")
+
+    if user.role == "manager":
+        manager = await db.get(Employee, user.employee_id) if user.employee_id else None
+        if manager is None or not is_employee_in_manager_team(employee, manager):
+            raise HTTPException(
+                status_code=403,
+                detail="Bạn chỉ có thể chạy dự đoán AI cho nhân viên thuộc phòng ban mình quản lý.",
+            )
+
+    body = employee_to_ml_predict_body(employee)
+    payload = AIPredictInput(**body)
+    pred = await salary_prediction_service.predict(payload)
+    db.add(
+        AIPrediction(
+            id=f"AIP-{uuid4().hex[:20].upper()}",
+            employee_id=employee.id,
+            created_by=user.id,
+            input_features=pred.resolved_features,
+            predicted_min=pred.min_salary,
+            predicted_median=pred.median_salary,
+            predicted_max=pred.max_salary,
+            change_percent=pred.change_percent,
+            model_version=pred.model_version,
+            explanation_method=pred.explanation_method,
+            explanation_json=[item.model_dump(mode="json") for item in pred.contributions],
+        )
+    )
+    await db.commit()
+
+    current_salary = int(employee.base_salary or 0)
+    delta_pct = round(((pred.median_salary / current_salary) - 1.0) * 100.0, 2) if current_salary > 0 else float(pred.change_percent)
+    return EmployeeSinglePredictOut(
+        employee_id=employee.id,
+        employee_name=employee.full_name,
+        department=employee.department,
+        title=employee.title,
+        current_salary=current_salary,
+        flag=_classify_variance(delta_pct),
+        prediction=pred,
     )
 
 

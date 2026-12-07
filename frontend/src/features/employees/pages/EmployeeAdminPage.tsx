@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
+import { Pagination, usePagination } from '@/components/ui/Pagination';
 import {
   FIXED_DEPARTMENTS,
   createEmployee,
@@ -18,14 +19,21 @@ import { getAIMetadata } from '@/features/ai-income/api/aiSalary';
 
 const LEVEL_CHOICES = ['Fresher', 'Junior', 'Mid', 'Senior', 'Lead'];
 
+const FALLBACK_TITLES_BY_DEPARTMENT: Record<string, string[]> = {
+  Engineering: ['Junior Developer', 'Software Engineer', 'Senior Software Engineer', 'Director of Engineering'],
+  'Data Platform': ['Data Analyst', 'Business Intelligence Analyst', 'Data Scientist', 'Senior Data Scientist'],
+  Product: ['UX Designer', 'Product Manager', 'Project Manager', 'Senior Product Manager'],
+  'Business Operations': ['Business Analyst', 'Financial Analyst', 'Marketing Manager', 'Operations Manager', 'HR Manager'],
+};
+
 const blankForm: NewEmployee = {
   fullName: '',
   email: '',
-  title: '',
+  title: 'Software Engineer',
   department: 'Engineering',
   level: 'Fresher',
   role: 'employee',
-  baseSalary: 0,
+  baseSalary: 15_000_000,
   kpiScore: 80,
   softSkillScore: 4,
   yearsExperience: 0,
@@ -35,8 +43,8 @@ const blankForm: NewEmployee = {
   age: 24,
   gender: 'Male',
   educationLevel: "Bachelor's",
-  jobFamily: null,
-  seniorityLevel: null,
+  jobFamily: 'Engineering',
+  seniorityLevel: 2,
   simAvgHoursPerWeek: 40,
   simProjectsCompleted: 2,
   simYearsAtCompany: 0,
@@ -103,8 +111,17 @@ export default function EmployeeAdminPage() {
   const mlMeta = mlMetaQuery.data;
   const deptByName = new Map((departmentsQuery.data ?? []).map((d) => [d.name, d]));
 
-  const jobTitles = mlMeta?.jobTitles?.length ? mlMeta.jobTitles : (mlMeta?.categories['Job Title'] ?? []);
-  const genders = mlMeta?.categories['Gender']?.length ? mlMeta.categories['Gender'] : ['Male', 'Female', 'Other'];
+  const titlesByDepartment = mlMeta?.titlesByDepartment && Object.keys(mlMeta.titlesByDepartment).length > 0
+    ? mlMeta.titlesByDepartment
+    : FALLBACK_TITLES_BY_DEPARTMENT;
+
+  const getTitlesForDepartment = (department: string): string[] => {
+    const list = titlesByDepartment[department];
+    if (list && list.length > 0) return list;
+    return FALLBACK_TITLES_BY_DEPARTMENT[department] ?? mlMeta?.jobTitles ?? [];
+  };
+
+  const genders = mlMeta?.categories['Gender']?.length ? mlMeta.categories['Gender'] : ['Male', 'Female'];
   const eduLevels = mlMeta?.categories['Education Level']?.length
     ? mlMeta.categories['Education Level']
     : ['High School', "Bachelor's", "Master's", 'PhD'];
@@ -121,10 +138,48 @@ export default function EmployeeAdminPage() {
     ? mlMeta.categories['sim_industry']
     : ['Technology', 'Finance', 'Healthcare', 'Retail', 'Manufacturing'];
 
+  // Keep Create form defaults aligned with loaded ML metadata categories & department titles
+  useEffect(() => {
+    if (!mlMeta) return;
+    setForm((prev) => {
+      const deptTitles = getTitlesForDepartment(prev.department);
+      const nextTitle = deptTitles.includes(prev.title) ? prev.title : (deptTitles[0] ?? prev.title);
+      return {
+        ...prev,
+        title: nextTitle,
+        jobFamily: mlMeta.titleToFamily[nextTitle] ?? prev.jobFamily ?? null,
+        seniorityLevel: mlMeta.titleToSeniority[nextTitle] ?? prev.seniorityLevel ?? null,
+        gender: genders.includes(prev.gender ?? '') ? prev.gender : genders[0],
+        educationLevel: eduLevels.includes(prev.educationLevel ?? '') ? prev.educationLevel : eduLevels[0],
+        simEmploymentType: empTypes.includes(prev.simEmploymentType ?? '') ? prev.simEmploymentType : empTypes[0],
+        simWorkMode: workModes.includes(prev.simWorkMode ?? '') ? prev.simWorkMode : workModes[0],
+        simCompanySize: companySizes.includes(prev.simCompanySize ?? '') ? prev.simCompanySize : companySizes[0],
+        simIndustry: industries.includes(prev.simIndustry ?? '') ? prev.simIndustry : industries[0],
+      };
+    });
+  }, [mlMeta]);
+
+  const employeesPager = usePagination(employees.data ?? [], 10);
+
   const create = useMutation({
     mutationFn: createEmployee,
     onSuccess: async (employee, submitted) => {
-      setForm(blankForm);
+      const defaultDept = 'Engineering';
+      const defaultTitles = getTitlesForDepartment(defaultDept);
+      const defaultTitle = defaultTitles[0] ?? blankForm.title;
+      setForm({
+        ...blankForm,
+        department: defaultDept,
+        title: defaultTitle,
+        jobFamily: mlMeta?.titleToFamily[defaultTitle] ?? blankForm.jobFamily,
+        seniorityLevel: mlMeta?.titleToSeniority[defaultTitle] ?? blankForm.seniorityLevel,
+        gender: genders[0] ?? blankForm.gender,
+        educationLevel: eduLevels[0] ?? blankForm.educationLevel,
+        simEmploymentType: empTypes[0] ?? blankForm.simEmploymentType,
+        simWorkMode: workModes[0] ?? blankForm.simWorkMode,
+        simCompanySize: companySizes[0] ?? blankForm.simCompanySize,
+        simIndustry: industries[0] ?? blankForm.simIndustry,
+      });
       setLevelManuallyEdited(false);
       setError('');
       setNotice(submitted.initialPassword
@@ -171,6 +226,18 @@ export default function EmployeeAdminPage() {
     },
     onError: (cause) => { setNotice(''); setError(getErrorMessage(cause)); },
   });
+
+  function updateCreateDepartment(department: string) {
+    const allowedTitles = getTitlesForDepartment(department);
+    const nextTitle = allowedTitles.includes(form.title) ? form.title : (allowedTitles[0] ?? '');
+    setForm({
+      ...form,
+      department,
+      title: nextTitle,
+      jobFamily: mlMeta?.titleToFamily[nextTitle] ?? null,
+      seniorityLevel: mlMeta?.titleToSeniority[nextTitle] ?? null,
+    });
+  }
 
   function updateCreateTitle(title: string) {
     const mappedFamily = mlMeta?.titleToFamily[title] ?? form.jobFamily ?? null;
@@ -267,12 +334,17 @@ export default function EmployeeAdminPage() {
     importFile.mutate(file);
   }
 
+  const createDeptTitles = getTitlesForDepartment(form.department);
+  const editDeptTitles = editing
+    ? Array.from(new Set([...(editing.title ? [editing.title] : []), ...getTitlesForDepartment(editing.department)]))
+    : [];
+
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-6">
       <header>
         <h1 className="text-2xl font-bold">Nhân sự &amp; cấp tài khoản</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Quản lý hồ sơ nhân viên đồng bộ với 19 đặc trưng ML, tự động gợi ý cấp bậc theo số năm kinh nghiệm (Fresher &lt;1, Junior 1–2, Mid &lt;3, Senior &lt;5, Lead 5+) và cho phép HR chỉnh sửa trực tiếp.
+          Quản lý hồ sơ nhân viên đầy đủ trường thông tin và 19 đặc trưng ML mặc định, giới hạn chức danh theo phòng ban và tự động gợi ý cấp bậc theo số năm kinh nghiệm.
         </p>
       </header>
 
@@ -297,7 +369,10 @@ export default function EmployeeAdminPage() {
 
       <div className="grid gap-6 xl:grid-cols-3">
         <section className="rounded-2xl border bg-white p-6 xl:col-span-2">
-          <h2 className="text-lg font-semibold">Thêm nhân viên (đồng bộ trường dữ liệu train ML)</h2>
+          <h2 className="text-lg font-semibold">Thêm nhân viên mới</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Toàn bộ các trường nhân sự và 19 đặc trưng ML đã được điền sẵn giá trị mặc định chuẩn; danh sách chức danh tự động lọc theo phòng ban đã chọn.
+          </p>
           <form onSubmit={submit} className="mt-4 space-y-5">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <label className="text-sm">Họ và tên
@@ -309,22 +384,9 @@ export default function EmployeeAdminPage() {
               <label className="text-sm">Mật khẩu khởi tạo (tùy chọn)
                 <input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={form.initialPassword ?? ''} onChange={(e) => setForm({ ...form, initialPassword: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2" />
               </label>
-              <label className="text-sm">Chức danh (Job Title)
-                <input
-                  required
-                  list="ml-job-titles"
-                  maxLength={160}
-                  value={form.title}
-                  onChange={(e) => updateCreateTitle(e.target.value)}
-                  placeholder="VD: Software Engineer"
-                  className="mt-1 w-full rounded-lg border px-3 py-2"
-                />
-                <datalist id="ml-job-titles">
-                  {jobTitles.map((t) => <option key={t} value={t} />)}
-                </datalist>
-              </label>
+
               <label className="text-sm">Phòng ban (4 phòng ban cố định)
-                <select required value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                <select required value={form.department} onChange={(e) => updateCreateDepartment(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
                   {FIXED_DEPARTMENTS.map((dept) => {
                     const info = deptByName.get(dept);
                     return (
@@ -335,12 +397,32 @@ export default function EmployeeAdminPage() {
                   })}
                 </select>
               </label>
+              <label className="text-sm">Chức danh theo phòng ban
+                <select required value={form.title} onChange={(e) => updateCreateTitle(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  {createDeptTitles.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </label>
               <label className="text-sm">Vai trò hệ thống
                 <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as NewEmployee['role'] })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
                   <option value="employee">Nhân viên</option>
                   <option value="manager">Quản lý</option>
                 </select>
               </label>
+
+              <label className="text-sm">Tuổi (≥ 18)
+                <input type="number" min={18} max={90} value={form.age ?? ''} onChange={(e) => updateCreateAge(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              </label>
+              <label className="text-sm">Giới tính
+                <select value={form.gender ?? 'Male'} onChange={(e) => setForm({ ...form, gender: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  {genders.map((g) => <option key={g} value={g}>{g}</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Trình độ học vấn
+                <select value={form.educationLevel ?? "Bachelor's"} onChange={(e) => setForm({ ...form, educationLevel: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  {eduLevels.map((ed) => <option key={ed} value={ed}>{ed}</option>)}
+                </select>
+              </label>
+
               <label className="text-sm">Số năm kinh nghiệm
                 <input type="number" min={0} max={60} step="0.5" value={form.yearsExperience ?? ''} onChange={(e) => updateCreateExperience(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
               </label>
@@ -357,85 +439,71 @@ export default function EmployeeAdminPage() {
               <label className="text-sm">Lương cơ bản (triệu VNĐ/tháng)
                 <input required type="number" min={0} max={1000} step="0.1" value={form.baseSalary / 1_000_000} onChange={(e) => setForm({ ...form, baseSalary: Math.round(Number(e.target.value) * 1_000_000) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
               </label>
+
               <label className="text-sm">Ngày vào làm
                 <input type="date" value={form.hireDate ?? ''} onChange={(e) => setForm({ ...form, hireDate: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2" />
               </label>
               <label className="text-sm">Số người phụ thuộc (thuế TNCN)
                 <input type="number" min={0} max={20} step={1} value={form.dependentsCount} onChange={(e) => setForm({ ...form, dependentsCount: Number(e.target.value) || 0 })} className="mt-1 w-full rounded-lg border px-3 py-2" />
               </label>
-              <label className="text-sm">KPI / Điểm năng lực (0-5)
+              <label className="text-sm">KPI / Điểm năng lực (0–5)
                 <div className="mt-1 grid grid-cols-2 gap-2">
                   <input aria-label="KPI" type="number" min={0} max={150} step="0.5" value={form.kpiScore} onChange={(e) => setForm({ ...form, kpiScore: Number(e.target.value) })} className="w-full rounded-lg border px-2.5 py-2" />
                   <input aria-label="Điểm năng lực" type="number" min={0} max={5} step="0.1" value={form.softSkillScore} onChange={(e) => setForm({ ...form, softSkillScore: Number(e.target.value) })} className="w-full rounded-lg border px-2.5 py-2" />
                 </div>
               </label>
-            </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Đặc trưng hồ sơ cho mô hình ML (Salary_Data.csv)</p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="text-xs">Tuổi (Age · ≥ 18)
-                  <input type="number" min={18} max={90} value={form.age ?? ''} onChange={(e) => updateCreateAge(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                </label>
-                <label className="text-xs">Giới tính (Gender)
-                  <select value={form.gender ?? 'Male'} onChange={(e) => setForm({ ...form, gender: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                    {genders.map((g) => <option key={g} value={g}>{g}</option>)}
-                  </select>
-                </label>
-                <label className="text-xs">Trình độ học vấn (Education Level)
-                  <select value={form.educationLevel ?? "Bachelor's"} onChange={(e) => setForm({ ...form, educationLevel: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                    {eduLevels.map((ed) => <option key={ed} value={ed}>{ed}</option>)}
-                  </select>
-                </label>
-                <label className="text-xs">Giờ làm/tuần
-                  <input type="number" min={0} max={168} step="0.5" value={form.simAvgHoursPerWeek ?? 40} onChange={(e) => setForm({ ...form, simAvgHoursPerWeek: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                </label>
-                <label className="text-xs">Số dự án hoàn thành
-                  <input type="number" min={0} max={500} value={form.simProjectsCompleted ?? 0} onChange={(e) => setForm({ ...form, simProjectsCompleted: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                </label>
-                <label className="text-xs">Thâm niên công ty (năm)
-                  <input type="number" min={0} max={form.yearsExperience ?? 60} step="0.5" value={form.simYearsAtCompany ?? 0} onChange={(e) => setForm({ ...form, simYearsAtCompany: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                </label>
-                <label className="text-xs">Số lần đổi việc
-                  <input type="number" min={0} max={50} value={form.simNumJobChanges ?? 0} onChange={(e) => setForm({ ...form, simNumJobChanges: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                </label>
-                <label className="text-xs">Ngày vắng / tháng
-                  <input type="number" min={0} max={31} step="0.5" value={form.simAbsenceDaysPerMonth ?? 0} onChange={(e) => setForm({ ...form, simAbsenceDaysPerMonth: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                </label>
-                <label className="text-xs">Hình thức tuyển dụng
-                  <select value={form.simEmploymentType ?? 'Full-time'} onChange={(e) => setForm({ ...form, simEmploymentType: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                    {empTypes.map((v) => <option key={v} value={v}>{v}</option>)}
-                  </select>
-                </label>
-                <label className="text-xs">Hình thức làm việc
-                  <select value={form.simWorkMode ?? 'Hybrid'} onChange={(e) => setForm({ ...form, simWorkMode: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                    {workModes.map((v) => <option key={v} value={v}>{v}</option>)}
-                  </select>
-                </label>
-                <label className="text-xs">Chi phí địa phương (1–3)
-                  <select value={form.simLocationCostLevel ?? 2} onChange={(e) => setForm({ ...form, simLocationCostLevel: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                    <option value={1}>1 — Thấp</option>
-                    <option value={2}>2 — Trung bình</option>
-                    <option value={3}>3 — Cao</option>
-                  </select>
-                </label>
-                <label className="text-xs">Quy mô công ty
-                  <select value={form.simCompanySize ?? '51-500'} onChange={(e) => setForm({ ...form, simCompanySize: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                    {companySizes.map((v) => <option key={v} value={v}>{v}</option>)}
-                  </select>
-                </label>
-                <label className="text-xs sm:col-span-2">Ngành nghề (Industry)
-                  <select value={form.simIndustry ?? 'Technology'} onChange={(e) => setForm({ ...form, simIndustry: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                    {industries.map((v) => <option key={v} value={v}>{v}</option>)}
-                  </select>
-                </label>
-                <label className="text-xs">Nhóm nghề (Job Family)
-                  <input value={form.jobFamily ?? ''} onChange={(e) => setForm({ ...form, jobFamily: e.target.value || null })} placeholder="Tự suy từ chức danh" className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                </label>
-                <label className="text-xs">Số chứng chỉ
-                  <input type="number" min={0} max={100} value={form.certificationCount ?? 0} onChange={(e) => setForm({ ...form, certificationCount: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                </label>
-              </div>
+              <label className="text-sm">Giờ làm / tuần
+                <input type="number" min={0} max={168} step="0.5" value={form.simAvgHoursPerWeek ?? 40} onChange={(e) => setForm({ ...form, simAvgHoursPerWeek: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              </label>
+              <label className="text-sm">Số dự án hoàn thành
+                <input type="number" min={0} max={500} value={form.simProjectsCompleted ?? 0} onChange={(e) => setForm({ ...form, simProjectsCompleted: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              </label>
+              <label className="text-sm">Thâm niên công ty (năm)
+                <input type="number" min={0} max={form.yearsExperience ?? 60} step="0.5" value={form.simYearsAtCompany ?? 0} onChange={(e) => setForm({ ...form, simYearsAtCompany: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              </label>
+
+              <label className="text-sm">Số lần đổi việc
+                <input type="number" min={0} max={50} value={form.simNumJobChanges ?? 0} onChange={(e) => setForm({ ...form, simNumJobChanges: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              </label>
+              <label className="text-sm">Ngày vắng / tháng
+                <input type="number" min={0} max={31} step="0.5" value={form.simAbsenceDaysPerMonth ?? 0} onChange={(e) => setForm({ ...form, simAbsenceDaysPerMonth: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              </label>
+              <label className="text-sm">Số chứng chỉ
+                <input type="number" min={0} max={100} value={form.certificationCount ?? 0} onChange={(e) => setForm({ ...form, certificationCount: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              </label>
+
+              <label className="text-sm">Hình thức tuyển dụng
+                <select value={form.simEmploymentType ?? 'Full-time'} onChange={(e) => setForm({ ...form, simEmploymentType: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  {empTypes.map((v) => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Hình thức làm việc
+                <select value={form.simWorkMode ?? 'Hybrid'} onChange={(e) => setForm({ ...form, simWorkMode: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  {workModes.map((v) => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Chi phí địa phương (1–3)
+                <select value={form.simLocationCostLevel ?? 2} onChange={(e) => setForm({ ...form, simLocationCostLevel: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  <option value={1}>1 — Thấp</option>
+                  <option value={2}>2 — Trung bình</option>
+                  <option value={3}>3 — Cao</option>
+                </select>
+              </label>
+
+              <label className="text-sm">Quy mô công ty
+                <select value={form.simCompanySize ?? '51-500'} onChange={(e) => setForm({ ...form, simCompanySize: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  {companySizes.map((v) => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Ngành nghề (Industry)
+                <select value={form.simIndustry ?? 'Technology'} onChange={(e) => setForm({ ...form, simIndustry: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  {industries.map((v) => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Nhóm nghề (Job Family)
+                <input value={form.jobFamily ?? ''} onChange={(e) => setForm({ ...form, jobFamily: e.target.value || null })} placeholder="Tự suy từ chức danh" className="mt-1 w-full rounded-lg border px-3 py-2" />
+              </label>
             </div>
 
             <button disabled={create.isPending} className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
@@ -474,7 +542,7 @@ export default function EmployeeAdminPage() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              {(employees.data ?? []).map((employee) => (
+              {employeesPager.items.map((employee) => (
                 <tr key={employee.id}>
                   <td className="p-4 font-mono text-xs">{employee.id}</td>
                   <td className="p-4">
@@ -535,6 +603,17 @@ export default function EmployeeAdminPage() {
         </div>
         {employees.isLoading && <p className="p-6 text-center text-sm text-slate-500">Đang tải nhân sự…</p>}
         {!employees.isLoading && !employees.isError && !employees.data?.length && <p className="p-6 text-center text-sm text-slate-500">Chưa có hồ sơ nhân viên.</p>}
+        <Pagination
+          currentPage={employeesPager.page}
+          totalPages={employeesPager.totalPages}
+          totalItems={employeesPager.totalItems}
+          pageSize={employeesPager.pageSize}
+          startItem={employeesPager.startItem}
+          endItem={employeesPager.endItem}
+          onPageChange={employeesPager.setPage}
+          onPageSizeChange={employeesPager.setPageSize}
+          itemLabel="nhân viên"
+        />
       </section>
 
       {editing && (
@@ -543,7 +622,7 @@ export default function EmployeeAdminPage() {
             <div className="flex items-center justify-between border-b pb-4">
               <div>
                 <h2 className="text-lg font-bold">Chỉnh sửa hồ sơ · {editing.fullName}</h2>
-                <p className="text-xs text-slate-500">Mã NV: {editing.id} · Cập nhật toàn bộ thông tin nhân sự, lương và 19 đặc trưng ML.</p>
+                <p className="text-xs text-slate-500">Mã NV: {editing.id} · Cập nhật đầy đủ thông tin nhân sự, lương và 19 đặc trưng ML.</p>
               </div>
               <button type="button" onClick={() => setEditing(null)} aria-label="Đóng" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
             </div>
@@ -555,11 +634,31 @@ export default function EmployeeAdminPage() {
                 <label className="text-sm">Gmail công ty
                   <input type="email" value={editing.email ?? ''} onChange={(e) => setEditing({ ...editing, email: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2" />
                 </label>
-                <label className="text-sm">Chức danh (Job Title)
-                  <input required list="ml-job-titles" value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value, jobFamily: mlMeta?.titleToFamily[e.target.value] ?? editing.jobFamily, seniorityLevel: mlMeta?.titleToSeniority[e.target.value] ?? editing.seniorityLevel })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                <label className="text-sm">Vai trò
+                  <select value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value as 'employee' | 'manager' })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                    <option value="employee">Nhân viên</option>
+                    <option value="manager">Quản lý</option>
+                  </select>
                 </label>
+
                 <label className="text-sm">Phòng ban
-                  <select required value={editing.department} onChange={(e) => setEditing({ ...editing, department: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  <select
+                    required
+                    value={editing.department}
+                    onChange={(e) => {
+                      const nextDept = e.target.value;
+                      const allowed = getTitlesForDepartment(nextDept);
+                      const nextTitle = allowed.includes(editing.title) ? editing.title : (allowed[0] ?? editing.title);
+                      setEditing({
+                        ...editing,
+                        department: nextDept,
+                        title: nextTitle,
+                        jobFamily: mlMeta?.titleToFamily[nextTitle] ?? editing.jobFamily,
+                        seniorityLevel: mlMeta?.titleToSeniority[nextTitle] ?? editing.seniorityLevel,
+                      });
+                    }}
+                    className="mt-1 w-full rounded-lg border bg-white px-3 py-2"
+                  >
                     {FIXED_DEPARTMENTS.map((dept) => {
                       const info = deptByName.get(dept);
                       return (
@@ -570,6 +669,60 @@ export default function EmployeeAdminPage() {
                     })}
                   </select>
                 </label>
+                <label className="text-sm">Chức danh theo phòng ban
+                  <select
+                    required
+                    value={editing.title}
+                    onChange={(e) => setEditing({
+                      ...editing,
+                      title: e.target.value,
+                      jobFamily: mlMeta?.titleToFamily[e.target.value] ?? editing.jobFamily,
+                      seniorityLevel: mlMeta?.titleToSeniority[e.target.value] ?? editing.seniorityLevel,
+                    })}
+                    className="mt-1 w-full rounded-lg border bg-white px-3 py-2"
+                  >
+                    {editDeptTitles.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm">Cấp bậc (HR có thể sửa)
+                  <select value={editing.level} onChange={(e) => { setEditLevelManual(true); setEditing({ ...editing, level: e.target.value }); }} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                    {Array.from(new Set([...LEVEL_CHOICES, editing.level])).map((lvl) => <option key={lvl} value={lvl}>{lvl}</option>)}
+                  </select>
+                </label>
+
+                <label className="text-sm">Tuổi (≥ 18)
+                  <input
+                    type="number"
+                    min={18}
+                    max={90}
+                    value={editing.age ?? ''}
+                    onChange={(e) => {
+                      const nextAge = e.target.value === '' ? null : Math.max(18, Math.min(90, Number(e.target.value)));
+                      const maxExp = nextAge != null ? Math.max(0, +(nextAge - 18).toFixed(1)) : null;
+                      const nextExp = editing.yearsExperience != null && maxExp != null && editing.yearsExperience > maxExp ? maxExp : editing.yearsExperience;
+                      const nextTenure = editing.simYearsAtCompany != null && nextExp != null ? Math.min(editing.simYearsAtCompany, nextExp) : editing.simYearsAtCompany;
+                      setEditing({
+                        ...editing,
+                        age: nextAge,
+                        yearsExperience: nextExp,
+                        simYearsAtCompany: nextTenure,
+                        level: editLevelManual ? editing.level : inferLevelFromExperience(nextExp),
+                      });
+                    }}
+                    className="mt-1 w-full rounded-lg border px-3 py-2"
+                  />
+                </label>
+                <label className="text-sm">Giới tính
+                  <select value={editing.gender ?? 'Male'} onChange={(e) => setEditing({ ...editing, gender: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                    {genders.map((g) => <option key={g} value={g}>{g}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm">Trình độ học vấn
+                  <select value={editing.educationLevel ?? "Bachelor's"} onChange={(e) => setEditing({ ...editing, educationLevel: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                    {eduLevels.map((ed) => <option key={ed} value={ed}>{ed}</option>)}
+                  </select>
+                </label>
+
                 <label className="text-sm">Số năm kinh nghiệm
                   <input
                     type="number"
@@ -593,25 +746,15 @@ export default function EmployeeAdminPage() {
                     className="mt-1 w-full rounded-lg border px-3 py-2"
                   />
                 </label>
-                <label className="text-sm">Cấp bậc (HR có thể sửa)
-                  <select value={editing.level} onChange={(e) => { setEditLevelManual(true); setEditing({ ...editing, level: e.target.value }); }} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
-                    {Array.from(new Set([...LEVEL_CHOICES, editing.level])).map((lvl) => <option key={lvl} value={lvl}>{lvl}</option>)}
-                  </select>
-                </label>
-                <label className="text-sm">Vai trò
-                  <select value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value as 'employee' | 'manager' })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
-                    <option value="employee">Nhân viên</option>
-                    <option value="manager">Quản lý</option>
-                  </select>
-                </label>
                 <label className="text-sm">Lương cơ bản (triệu VNĐ/tháng)
                   <input type="number" min={0} max={1000} step="0.1" value={editing.baseSalary / 1_000_000} onChange={(e) => setEditing({ ...editing, baseSalary: Math.round(Number(e.target.value) * 1_000_000) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
                 </label>
-                <label className="text-sm">Số người phụ thuộc
-                  <input type="number" min={0} max={20} value={editing.dependentsCount} onChange={(e) => setEditing({ ...editing, dependentsCount: Number(e.target.value) || 0 })} className="mt-1 w-full rounded-lg border px-3 py-2" />
-                </label>
                 <label className="text-sm">Ngày vào làm
                   <input type="date" value={editing.hireDate ?? ''} onChange={(e) => setEditing({ ...editing, hireDate: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                </label>
+
+                <label className="text-sm">Số người phụ thuộc
+                  <input type="number" min={0} max={20} value={editing.dependentsCount} onChange={(e) => setEditing({ ...editing, dependentsCount: Number(e.target.value) || 0 })} className="mt-1 w-full rounded-lg border px-3 py-2" />
                 </label>
                 <label className="text-sm">KPI
                   <input type="number" min={0} max={150} step="0.5" value={editing.kpiScore} onChange={(e) => setEditing({ ...editing, kpiScore: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
@@ -619,92 +762,58 @@ export default function EmployeeAdminPage() {
                 <label className="text-sm">Điểm năng lực (0–5)
                   <input type="number" min={0} max={5} step="0.1" value={editing.softSkillScore ?? 4} onChange={(e) => setEditing({ ...editing, softSkillScore: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
                 </label>
-              </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Trường dữ liệu ML (19 features)</p>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <label className="text-xs">Tuổi (≥ 18)
-                    <input
-                      type="number"
-                      min={18}
-                      max={90}
-                      value={editing.age ?? ''}
-                      onChange={(e) => {
-                        const nextAge = e.target.value === '' ? null : Math.max(18, Math.min(90, Number(e.target.value)));
-                        const maxExp = nextAge != null ? Math.max(0, +(nextAge - 18).toFixed(1)) : null;
-                        const nextExp = editing.yearsExperience != null && maxExp != null && editing.yearsExperience > maxExp ? maxExp : editing.yearsExperience;
-                        const nextTenure = editing.simYearsAtCompany != null && nextExp != null ? Math.min(editing.simYearsAtCompany, nextExp) : editing.simYearsAtCompany;
-                        setEditing({
-                          ...editing,
-                          age: nextAge,
-                          yearsExperience: nextExp,
-                          simYearsAtCompany: nextTenure,
-                          level: editLevelManual ? editing.level : inferLevelFromExperience(nextExp),
-                        });
-                      }}
-                      className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5"
-                    />
-                  </label>
-                  <label className="text-xs">Giới tính
-                    <select value={editing.gender ?? 'Male'} onChange={(e) => setEditing({ ...editing, gender: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                      {genders.map((g) => <option key={g} value={g}>{g}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-xs">Học vấn
-                    <select value={editing.educationLevel ?? "Bachelor's"} onChange={(e) => setEditing({ ...editing, educationLevel: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                      {eduLevels.map((ed) => <option key={ed} value={ed}>{ed}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-xs">Giờ làm / tuần
-                    <input type="number" min={0} max={168} step="0.5" value={editing.simAvgHoursPerWeek ?? 40} onChange={(e) => setEditing({ ...editing, simAvgHoursPerWeek: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                  </label>
-                  <label className="text-xs">Số dự án hoàn thành
-                    <input type="number" min={0} max={500} value={editing.simProjectsCompleted ?? 0} onChange={(e) => setEditing({ ...editing, simProjectsCompleted: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                  </label>
-                  <label className="text-xs">Thâm niên công ty (năm)
-                    <input type="number" min={0} max={60} step="0.5" value={editing.simYearsAtCompany ?? 0} onChange={(e) => setEditing({ ...editing, simYearsAtCompany: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                  </label>
-                  <label className="text-xs">Số lần đổi việc
-                    <input type="number" min={0} max={50} value={editing.simNumJobChanges ?? 0} onChange={(e) => setEditing({ ...editing, simNumJobChanges: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                  </label>
-                  <label className="text-xs">Ngày vắng / tháng
-                    <input type="number" min={0} max={31} step="0.5" value={editing.simAbsenceDaysPerMonth ?? 0} onChange={(e) => setEditing({ ...editing, simAbsenceDaysPerMonth: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                  </label>
-                  <label className="text-xs">Hình thức tuyển dụng
-                    <select value={editing.simEmploymentType ?? 'Full-time'} onChange={(e) => setEditing({ ...editing, simEmploymentType: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                      {empTypes.map((v) => <option key={v} value={v}>{v}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-xs">Hình thức làm việc
-                    <select value={editing.simWorkMode ?? 'Hybrid'} onChange={(e) => setEditing({ ...editing, simWorkMode: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                      {workModes.map((v) => <option key={v} value={v}>{v}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-xs">Chi phí địa phương
-                    <select value={editing.simLocationCostLevel ?? 2} onChange={(e) => setEditing({ ...editing, simLocationCostLevel: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                      <option value={1}>1 — Thấp</option>
-                      <option value={2}>2 — Trung bình</option>
-                      <option value={3}>3 — Cao</option>
-                    </select>
-                  </label>
-                  <label className="text-xs">Quy mô công ty
-                    <select value={editing.simCompanySize ?? '51-500'} onChange={(e) => setEditing({ ...editing, simCompanySize: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                      {companySizes.map((v) => <option key={v} value={v}>{v}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-xs sm:col-span-2">Ngành nghề
-                    <select value={editing.simIndustry ?? 'Technology'} onChange={(e) => setEditing({ ...editing, simIndustry: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5">
-                      {industries.map((v) => <option key={v} value={v}>{v}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-xs">Job Family
-                    <input value={editing.jobFamily ?? ''} onChange={(e) => setEditing({ ...editing, jobFamily: e.target.value || null })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                  </label>
-                  <label className="text-xs">Chứng chỉ
-                    <input type="number" min={0} max={100} value={editing.certificationCount ?? 0} onChange={(e) => setEditing({ ...editing, certificationCount: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5" />
-                  </label>
-                </div>
+                <label className="text-sm">Giờ làm / tuần
+                  <input type="number" min={0} max={168} step="0.5" value={editing.simAvgHoursPerWeek ?? 40} onChange={(e) => setEditing({ ...editing, simAvgHoursPerWeek: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                </label>
+                <label className="text-sm">Số dự án hoàn thành
+                  <input type="number" min={0} max={500} value={editing.simProjectsCompleted ?? 0} onChange={(e) => setEditing({ ...editing, simProjectsCompleted: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                </label>
+                <label className="text-sm">Thâm niên công ty (năm)
+                  <input type="number" min={0} max={60} step="0.5" value={editing.simYearsAtCompany ?? 0} onChange={(e) => setEditing({ ...editing, simYearsAtCompany: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                </label>
+
+                <label className="text-sm">Số lần đổi việc
+                  <input type="number" min={0} max={50} value={editing.simNumJobChanges ?? 0} onChange={(e) => setEditing({ ...editing, simNumJobChanges: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                </label>
+                <label className="text-sm">Ngày vắng / tháng
+                  <input type="number" min={0} max={31} step="0.5" value={editing.simAbsenceDaysPerMonth ?? 0} onChange={(e) => setEditing({ ...editing, simAbsenceDaysPerMonth: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                </label>
+                <label className="text-sm">Số chứng chỉ
+                  <input type="number" min={0} max={100} value={editing.certificationCount ?? 0} onChange={(e) => setEditing({ ...editing, certificationCount: Number(e.target.value) })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                </label>
+
+                <label className="text-sm">Hình thức tuyển dụng
+                  <select value={editing.simEmploymentType ?? 'Full-time'} onChange={(e) => setEditing({ ...editing, simEmploymentType: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                    {empTypes.map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm">Hình thức làm việc
+                  <select value={editing.simWorkMode ?? 'Hybrid'} onChange={(e) => setEditing({ ...editing, simWorkMode: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                    {workModes.map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm">Chi phí địa phương
+                  <select value={editing.simLocationCostLevel ?? 2} onChange={(e) => setEditing({ ...editing, simLocationCostLevel: Number(e.target.value) })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                    <option value={1}>1 — Thấp</option>
+                    <option value={2}>2 — Trung bình</option>
+                    <option value={3}>3 — Cao</option>
+                  </select>
+                </label>
+
+                <label className="text-sm">Quy mô công ty
+                  <select value={editing.simCompanySize ?? '51-500'} onChange={(e) => setEditing({ ...editing, simCompanySize: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                    {companySizes.map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm">Ngành nghề
+                  <select value={editing.simIndustry ?? 'Technology'} onChange={(e) => setEditing({ ...editing, simIndustry: e.target.value })} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                    {industries.map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm">Nhóm nghề (Job Family)
+                  <input value={editing.jobFamily ?? ''} onChange={(e) => setEditing({ ...editing, jobFamily: e.target.value || null })} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                </label>
               </div>
 
               <div className="flex justify-end gap-3 border-t pt-4">

@@ -7,6 +7,7 @@ from fastapi import HTTPException
 import httpx
 
 from app.core.config import settings
+from app.core.departments import FALLBACK_TITLES_BY_DEPARTMENT, group_titles_by_department
 from app.schemas.ai import (
     AIMetadataOutput,
     AIModelReportOut,
@@ -23,17 +24,25 @@ class SalaryPredictionService:
     def _base_url(self) -> str:
         return settings.ml_service_url.rstrip("/")
 
+    @staticmethod
+    def _enrich_metadata(data: dict[str, Any]) -> AIMetadataOutput:
+        meta = AIMetadataOutput(service_available=True, **data)
+        titles = meta.job_titles or meta.categories.get("Job Title") or []
+        meta.titles_by_department = group_titles_by_department(titles, meta.title_to_family)
+        return meta
+
     async def get_metadata(self) -> AIMetadataOutput:
         try:
             async with httpx.AsyncClient(timeout=settings.ml_service_timeout) as client:
                 response = await client.get(f"{self._base_url}/metadata")
                 response.raise_for_status()
                 data = response.json()
-                return AIMetadataOutput(service_available=True, **data)
+                return self._enrich_metadata(data)
         except httpx.HTTPError as exc:
             return AIMetadataOutput(
                 service_available=False,
                 model_loaded=False,
+                titles_by_department={k: list(v) for k, v in FALLBACK_TITLES_BY_DEPARTMENT.items()},
                 message=(
                     f"Không kết nối được tới ML Service ({self._base_url}). "
                     f"Hãy kiểm tra container ml_service đã chạy chưa ({exc.__class__.__name__})."
@@ -69,7 +78,7 @@ class SalaryPredictionService:
                 response = await client.post(f"{self._base_url}/reload")
                 response.raise_for_status()
                 data = response.json()
-                return AIMetadataOutput(service_available=True, **data)
+                return self._enrich_metadata(data)
         except httpx.HTTPError as exc:
             raise HTTPException(
                 status_code=503,

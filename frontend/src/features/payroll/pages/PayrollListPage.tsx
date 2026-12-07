@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { Pagination, usePagination } from '@/components/ui/Pagination';
 import {
   createPayPeriod,
   exportPayroll,
@@ -116,6 +117,11 @@ export const PayrollListPage = () => {
   const selectedPeriodMeta = periodId ? periods.find(([id]) => id === periodId)?.[1] : undefined;
   const isPeriodApproved = selectedPeriodMeta?.status === 'approved' || (Boolean(periodId) && slips.length > 0 && slips.every((s) => s.status === 'approved'));
   const summary = useMemo(() => calculatePayrollTotals(slips), [slips]);
+  const slipsPager = usePagination(slips, 10);
+
+  useEffect(() => {
+    slipsPager.resetPage();
+  }, [periodId]);
 
   function handleCreatePeriod(e: FormEvent) {
     e.preventDefault();
@@ -233,8 +239,9 @@ export const PayrollListPage = () => {
       {!isLoading && !isError && (
         <>
           <PayrollSummaryCards summary={summary} />
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-            <table className="w-full min-w-[960px] text-left text-sm">
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[960px] text-left text-sm">
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
                   <th className="p-4">Nhân viên</th>
@@ -249,7 +256,7 @@ export const PayrollListPage = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {slips.map((slip) => (
+                {slipsPager.items.map((slip) => (
                   <tr key={slip.id}>
                     <td className="p-4">
                       <div className="flex items-center gap-2 font-medium">
@@ -293,7 +300,19 @@ export const PayrollListPage = () => {
                 ))}
               </tbody>
             </table>
+            </div>
             {!slips.length && <p className="p-6 text-center text-slate-500">Chưa có phiếu lương cho kỳ này. Hãy chọn kỳ lương và bấm "Tính lương".</p>}
+            <Pagination
+              currentPage={slipsPager.page}
+              totalPages={slipsPager.totalPages}
+              totalItems={slipsPager.totalItems}
+              pageSize={slipsPager.pageSize}
+              startItem={slipsPager.startItem}
+              endItem={slipsPager.endItem}
+              onPageChange={slipsPager.setPage}
+              onPageSizeChange={slipsPager.setPageSize}
+              itemLabel="phiếu lương"
+            />
           </div>
         </>
       )}

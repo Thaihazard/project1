@@ -13,11 +13,13 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   TrendingUp,
   Users,
   X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { Pagination, usePagination } from '@/components/ui/Pagination';
 import {
   exportEmployeePredictionsCsv,
   exportModelReportCsv,
@@ -27,16 +29,19 @@ import {
   getHRInsights,
   getRetrainStatus,
   getTeamInsights,
+  predictEmployeeSalary,
   predictSalary,
   reloadAIModel,
   runCompanyPredictions,
+  runTeamPredictions,
+  type EmployeeSinglePredictResult,
   type SalaryPredictionInput,
   type TeamMemberInsight,
 } from '../api/aiSalary';
 import { useAuthStore } from '@/store/useAuthStore';
 import { createPayrollProposal, decidePayrollProposal, getPayrollProposals } from '@/features/payroll/api/proposals';
 import { getMyCompensation } from '@/features/payroll/api/getPaySlips';
-import { getMyEmployeeProfile, recordEmployeeAssessment } from '@/features/employees/api/employeeAdmin';
+import { FIXED_DEPARTMENTS, getMyEmployeeProfile, recordEmployeeAssessment } from '@/features/employees/api/employeeAdmin';
 
 type Role = 'employee' | 'manager' | 'hr';
 const fmt = (n: number) => new Intl.NumberFormat('vi-VN').format(Math.round(n)) + ' ₫';
@@ -86,7 +91,15 @@ function LoginRequiredModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+const FALLBACK_TITLES_BY_DEPARTMENT: Record<string, string[]> = {
+  Engineering: ['Junior Developer', 'Software Engineer', 'Senior Software Engineer', 'Director of Engineering'],
+  'Data Platform': ['Data Analyst', 'Business Intelligence Analyst', 'Data Scientist', 'Senior Data Scientist'],
+  Product: ['UX Designer', 'Product Manager', 'Project Manager', 'Senior Product Manager'],
+  'Business Operations': ['Business Analyst', 'Financial Analyst', 'Marketing Manager', 'Operations Manager', 'HR Manager'],
+};
+
 function Employee() {
+  const [selectedDepartment, setSelectedDepartment] = useState<string>('Engineering');
   const [form, setForm] = useState<SalaryPredictionInput>({
     age: 29,
     gender: 'Male',
@@ -115,6 +128,9 @@ function Employee() {
   useEffect(() => {
     const profile = profileQuery.data;
     if (!profile || profilePrefilled) return;
+    if (profile.department && (FIXED_DEPARTMENTS as readonly string[]).includes(profile.department)) {
+      setSelectedDepartment(profile.department);
+    }
     setForm((prev) => {
       const nextAge = Math.max(18, profile.age ?? prev.age);
       const maxExp = Math.max(0, +(nextAge - 18).toFixed(1));
@@ -146,7 +162,9 @@ function Employee() {
     const meta = metadataQuery.data;
     if (!meta?.modelLoaded) return;
     setForm((prev) => {
-      const titles = meta.jobTitles.length ? meta.jobTitles : (meta.categories['Job Title'] ?? []);
+      const deptTitles = meta.titlesByDepartment?.[selectedDepartment]?.length
+        ? meta.titlesByDepartment[selectedDepartment]
+        : (meta.jobTitles.length ? meta.jobTitles : (meta.categories['Job Title'] ?? []));
       const genders = meta.categories['Gender'] ?? [];
       const edus = meta.categories['Education Level'] ?? [];
       const empTypes = meta.categories['sim_employment_type'] ?? [];
@@ -155,7 +173,7 @@ function Employee() {
       const industries = meta.categories['sim_industry'] ?? [];
       return {
         ...prev,
-        jobTitle: titles.includes(prev.jobTitle) ? prev.jobTitle : (titles[0] ?? prev.jobTitle),
+        jobTitle: deptTitles.includes(prev.jobTitle) ? prev.jobTitle : (deptTitles[0] ?? prev.jobTitle),
         gender: genders.includes(prev.gender) ? prev.gender : (genders[0] ?? prev.gender),
         educationLevel: edus.includes(prev.educationLevel) ? prev.educationLevel : (edus[0] ?? prev.educationLevel),
         simEmploymentType: empTypes.includes(prev.simEmploymentType) ? prev.simEmploymentType : (empTypes[0] ?? prev.simEmploymentType),
@@ -164,7 +182,7 @@ function Employee() {
         simIndustry: industries.includes(prev.simIndustry) ? prev.simIndustry : (industries[0] ?? prev.simIndustry),
       };
     });
-  }, [metadataQuery.data]);
+  }, [metadataQuery.data, selectedDepartment]);
 
   if (!isEmployee) {
     return (
@@ -187,8 +205,21 @@ function Employee() {
 
   const derivedFamily = meta?.titleToFamily[form.jobTitle];
   const derivedSeniority = meta?.titleToSeniority[form.jobTitle];
+  const departmentJobTitles = meta?.titlesByDepartment?.[selectedDepartment]?.length
+    ? meta.titlesByDepartment[selectedDepartment]
+    : (FALLBACK_TITLES_BY_DEPARTMENT[selectedDepartment] ?? meta?.jobTitles ?? []);
   const maxYearsExp = Math.max(0, +(form.age - 18).toFixed(1));
   const derivedStartAge = Math.max(18, +(form.age - form.yearsOfExperience).toFixed(1));
+
+  const handleDepartmentChange = (nextDepartment: string) => {
+    setSelectedDepartment(nextDepartment);
+    const allowedTitles = meta?.titlesByDepartment?.[nextDepartment]?.length
+      ? meta.titlesByDepartment[nextDepartment]
+      : (FALLBACK_TITLES_BY_DEPARTMENT[nextDepartment] ?? meta?.jobTitles ?? []);
+    if (allowedTitles.length && !allowedTitles.includes(form.jobTitle)) {
+      setForm((prev) => ({ ...prev, jobTitle: allowedTitles[0] }));
+    }
+  };
 
   const topContributions = (aiPrediction.data?.contributions ?? []).slice(0, 8);
   const maxAbsImpact = Math.max(...topContributions.map((c) => Math.abs(c.impact)), 0.0001);
@@ -295,9 +326,15 @@ function Employee() {
           </div>
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <label className="block text-sm">
-              <span className="text-slate-700">Chức danh (Job Title)</span>
+              <span className="text-slate-700">Phòng ban (lọc chức danh)</span>
+              <select disabled={!modelReady} value={selectedDepartment} onChange={(e) => handleDepartmentChange(e.target.value)} className="mt-1.5 block w-full rounded-lg border px-3 py-2 text-sm disabled:bg-slate-50">
+                {FIXED_DEPARTMENTS.map((dept) => <option key={dept} value={dept}>{dept}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">
+              <span className="text-slate-700">Chức danh theo phòng ban</span>
               <select disabled={!modelReady} value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} className="mt-1.5 block w-full rounded-lg border px-3 py-2 text-sm disabled:bg-slate-50">
-                {(meta?.jobTitles ?? []).map((title) => <option key={title} value={title}>{title}</option>)}
+                {departmentJobTitles.map((title) => <option key={title} value={title}>{title}</option>)}
               </select>
               {derivedFamily && (
                 <span className="mt-1 block text-xs text-slate-500">Nhóm nghề: <b>{derivedFamily}</b> · Cấp bậc ML: <b>{derivedSeniority ?? '—'}</b></span>
@@ -315,7 +352,7 @@ function Employee() {
                 {(meta?.categories['Gender'] ?? ['Male', 'Female']).map((g) => <option key={g} value={g}>{g}</option>)}
               </select>
             </label>
-            <label className="block text-sm">
+            <label className="block text-sm sm:col-span-2">
               <span className="text-slate-700">Tuổi <b className="float-right text-indigo-700">{form.age}</b></span>
               <input disabled={!modelReady} type="range" min="18" max="65" value={form.age} onChange={(e) => updateNumeric('age', +e.target.value)} className="mt-3 w-full accent-indigo-600" />
             </label>
@@ -326,7 +363,7 @@ function Employee() {
           </div>
 
           <details className="mt-4 rounded-xl border border-slate-200 p-3.5 text-sm">
-            <summary className="cursor-pointer font-medium text-slate-700">Thông số bối cảnh công việc (10 trường mở rộng)</summary>
+            <summary className="cursor-pointer font-medium text-slate-700">Tùy chọn nâng cao (10 trường bối cảnh — đã điền mặc định)</summary>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <label className="block text-xs"><span>Giờ làm / tuần ({form.simAvgHoursPerWeek}h)</span><input disabled={!modelReady} type="number" min="0" max="168" value={form.simAvgHoursPerWeek} onChange={(e) => updateNumeric('simAvgHoursPerWeek', +e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></label>
               <label className="block text-xs"><span>Số dự án hoàn thành</span><input disabled={!modelReady} type="number" min="0" max="500" value={form.simProjectsCompleted} onChange={(e) => updateNumeric('simProjectsCompleted', +e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5" /></label>
@@ -427,12 +464,52 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
   const [assessKpi, setAssessKpi] = useState('85');
   const [assessSoft, setAssessSoft] = useState('4.2');
   const [assessNotes, setAssessNotes] = useState('');
+  const [aiDetail, setAiDetail] = useState<EmployeeSinglePredictResult | null>(null);
+  const [predictingEmployeeId, setPredictingEmployeeId] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
   const teamQuery = useQuery({
     queryKey: ['ai-salary', 'team-insights'],
     queryFn: getTeamInsights,
     enabled: isManager,
+  });
+
+  const runTeamAiMutation = useMutation({
+    mutationFn: runTeamPredictions,
+    onSuccess: (res) => {
+      queryClient.setQueryData(['ai-salary', 'team-insights'], res.insights);
+      setErrorMessage('');
+      setMessage(
+        `Đã chạy dự đoán AI cho ${res.predictedCount}/${res.totalTeamMembers} thành viên phòng ${res.insights.department}`
+        + (res.failedCount > 0 ? ` (${res.failedCount} hồ sơ lỗi dữ liệu).` : '.'),
+      );
+    },
+    onError: (err) => {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setMessage('');
+      setErrorMessage(detail || 'Không thể chạy dự đoán AI cho nhóm. Kiểm tra ML Service đã nạp mô hình chưa.');
+    },
+  });
+
+  const runSingleAiMutation = useMutation({
+    mutationFn: predictEmployeeSalary,
+    onMutate: (employeeId) => {
+      setPredictingEmployeeId(employeeId);
+    },
+    onSuccess: async (res) => {
+      setAiDetail(res);
+      setErrorMessage('');
+      setMessage(`Đã cập nhật dự đoán AI cho ${res.employeeName}.`);
+      await queryClient.invalidateQueries({ queryKey: ['ai-salary', 'team-insights'] });
+    },
+    onError: (err) => {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setMessage('');
+      setErrorMessage(detail || 'Không thể dự đoán AI cho nhân viên này.');
+    },
+    onSettled: () => {
+      setPredictingEmployeeId(null);
+    },
   });
 
   const submitProposal = useMutation({
@@ -469,6 +546,10 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
     },
   });
 
+  const insights = teamQuery.data;
+  const members = insights?.members ?? [];
+  const membersPager = usePagination(members, 10);
+
   if (!isManager) {
     return (
       <section className="rounded-3xl border border-indigo-100 bg-white p-8 shadow-sm sm:p-12">
@@ -483,12 +564,10 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
   if (teamQuery.isLoading) {
     return <p role="status" className="rounded-2xl border bg-white p-6 text-sm text-slate-600">Đang tải dữ liệu phòng ban của bạn…</p>;
   }
-  if (teamQuery.isError || !teamQuery.data) {
+  if (teamQuery.isError || !insights) {
     return <p role="alert" className="rounded-2xl border bg-rose-50 p-6 text-sm text-rose-700">Không tải được dữ liệu nhóm. Kiểm tra tài khoản Manager đã được liên kết hồ sơ phòng ban chưa.</p>;
   }
 
-  const insights = teamQuery.data;
-  const members = insights.members;
   const levelRows = level === 'Tất cả' ? members : members.filter((m) => m.level === level);
   const totalPendingRequests = insights.pendingLeaveCount + insights.pendingOvertimeCount;
 
@@ -503,6 +582,15 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
           />
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={!members.length || runTeamAiMutation.isPending}
+            onClick={() => runTeamAiMutation.mutate()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+          >
+            <Sparkles size={15} />
+            {runTeamAiMutation.isPending ? 'Đang dự đoán AI nhóm…' : 'Chạy AI dự đoán cho nhóm'}
+          </button>
           <Link to="/leave" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
             Duyệt nghỉ phép &amp; OT ({totalPendingRequests})
           </Link>
@@ -532,12 +620,13 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
         </div>
       )}
 
-      <section className="overflow-x-auto rounded-2xl border bg-white shadow-sm">
+      <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
         <div className="flex items-center justify-between border-b p-5">
-          <Heading title={`Nhân sự phòng ${insights.department} (${members.length})`} subtitle="Mức gợi ý AI được cập nhật từ lần chạy dự đoán mới nhất; đề xuất điều chỉnh lương sẽ gửi trực tiếp lên HR duyệt." />
+          <Heading title={`Nhân sự phòng ${insights.department} (${members.length})`} subtitle="Manager có thể chạy dự đoán AI cho cả phòng ban hoặc từng thành viên; đề xuất điều chỉnh lương sẽ gửi trực tiếp lên HR duyệt." />
           <Users className="shrink-0 text-indigo-600" />
         </div>
-        <table className="w-full min-w-[920px] text-left text-sm">
+        <div className="overflow-x-auto">
+        <table className="w-full min-w-[980px] text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
             <tr>
               {['Nhân sự', 'Xu hướng KPI', 'KPI / Năng lực', 'Lương hiện tại', 'Gợi ý AI', 'Phân loại', 'Thao tác'].map((x) => (
@@ -546,7 +635,7 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
             </tr>
           </thead>
           <tbody className="divide-y">
-            {members.map((m) => (
+            {membersPager.items.map((m) => (
               <tr key={m.employeeId}>
                 <td className="p-4">
                   <b>{m.employeeName}</b>
@@ -590,6 +679,14 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
                 <td className="space-x-2 whitespace-nowrap p-4">
                   <button
                     type="button"
+                    disabled={predictingEmployeeId === m.employeeId}
+                    onClick={() => runSingleAiMutation.mutate(m.employeeId)}
+                    className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+                  >
+                    {predictingEmployeeId === m.employeeId ? 'Đang chạy AI…' : 'Dự đoán AI'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       setProposalTarget(m);
                       const suggested = m.changePercent != null && m.changePercent > 0 ? Math.min(25, Math.max(3, Math.round(m.changePercent))) : 8;
@@ -617,7 +714,19 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
             ))}
           </tbody>
         </table>
+        </div>
         {!members.length && <p className="p-8 text-center text-sm text-slate-500">Chưa có nhân viên nào thuộc phòng {insights.department}.</p>}
+        <Pagination
+          currentPage={membersPager.page}
+          totalPages={membersPager.totalPages}
+          totalItems={membersPager.totalItems}
+          pageSize={membersPager.pageSize}
+          startItem={membersPager.startItem}
+          endItem={membersPager.endItem}
+          onPageChange={membersPager.setPage}
+          onPageSizeChange={membersPager.setPageSize}
+          itemLabel="nhân viên"
+        />
       </section>
 
       <section className="rounded-2xl border bg-white p-6 shadow-sm">
@@ -709,6 +818,69 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
           </form>
         </div>
       )}
+
+      {aiDetail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setAiDetail(null); }}>
+          <section role="dialog" aria-modal="true" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b pb-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-violet-600">Kết quả dự đoán AI · {aiDetail.prediction.modelVersion}</p>
+                <h3 className="mt-1 text-lg font-bold text-slate-900">{aiDetail.employeeName}</h3>
+                <p className="text-xs text-slate-500">{aiDetail.title} · {aiDetail.department}</p>
+              </div>
+              <button type="button" onClick={() => setAiDetail(null)} aria-label="Đóng" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm">
+              <div>
+                <span className="text-xs text-slate-600">Lương hiện tại</span>
+                <p className="mt-0.5 font-bold text-slate-900">{fmt(aiDetail.currentSalary)}</p>
+              </div>
+              <div>
+                <span className="text-xs text-indigo-700">AI gợi ý (trung vị)</span>
+                <p className="mt-0.5 font-bold text-indigo-900">{fmt(aiDetail.prediction.medianSalary)}</p>
+              </div>
+              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-indigo-100 pt-2 text-xs text-indigo-900">
+                <span>Khoảng tham chiếu: <b>{fmt(aiDetail.prediction.minSalary)} – {fmt(aiDetail.prediction.maxSalary)}</b></span>
+                <span className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                  aiDetail.flag === 'Underpaid' ? 'bg-rose-100 text-rose-700' : aiDetail.flag === 'Overpaid' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'
+                }`}>
+                  {aiDetail.flag}
+                </span>
+              </div>
+            </div>
+
+            {aiDetail.prediction.contributions.length > 0 && (
+              <div className="mt-4 space-y-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Yếu tố ảnh hưởng chính ({aiDetail.prediction.explanationMethod})</p>
+                {aiDetail.prediction.contributions.slice(0, 6).map((item) => {
+                  const positive = item.impact >= 0;
+                  const maxImp = Math.max(...aiDetail.prediction.contributions.slice(0, 6).map((c) => Math.abs(c.impact)), 0.0001);
+                  const pctWidth = Math.max(8, Math.round((Math.abs(item.impact) / maxImp) * 100));
+                  return (
+                    <div key={item.field}>
+                      <div className="mb-1 flex justify-between text-xs">
+                        <span className="text-slate-700">{item.feature}</span>
+                        <strong className={positive ? 'text-emerald-700' : 'text-rose-700'}>
+                          {positive ? '+' : ''}{item.percentImpact.toFixed(1)}%
+                        </strong>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-100">
+                        <div className={`h-1.5 rounded-full ${positive ? 'bg-emerald-500' : 'bg-rose-500'}`} style={{ width: `${pctWidth}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <p className="mt-4 text-xs text-slate-500">{aiDetail.prediction.disclaimer}</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setAiDetail(null)} className="rounded-lg border px-4 py-2 text-sm font-semibold text-slate-700">Đóng</button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -777,6 +949,12 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
   const filteredChanges = (insights?.topChanges ?? []).filter(
     (emp) => varianceFilter === 'all' || emp.flag === varianceFilter,
   );
+  const variancePager = usePagination(filteredChanges, 10);
+  const proposalsPager = usePagination(pendingProposals, 10);
+
+  useEffect(() => {
+    variancePager.resetPage();
+  }, [varianceFilter]);
 
   const handleExport = async (fn: () => Promise<void>, fallbackErr: string) => {
     if (!authenticated) return onRequireLogin();
@@ -915,6 +1093,7 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
           </div>
         </div>
         {authenticated ? (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[960px] text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -930,9 +1109,9 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {filteredChanges.map((emp, idx) => (
+                {variancePager.items.map((emp, idx) => (
                   <tr key={emp.predictionId}>
-                    <td className="p-4 font-semibold text-slate-500">{idx + 1}</td>
+                    <td className="p-4 font-semibold text-slate-500">{(variancePager.page - 1) * variancePager.pageSize + idx + 1}</td>
                     <td className="p-4">
                       <b>{emp.employeeName}</b>
                       <small className="block text-slate-500">{emp.employeeId} · {emp.department}</small>
@@ -980,14 +1159,26 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
                 ))}
               </tbody>
             </table>
-            {!filteredChanges.length && (
-              <p className="p-8 text-center text-sm text-slate-500">
-                {(insights?.topChanges.length ?? 0) > 0
-                  ? 'Không có nhân viên nào thuộc nhóm lọc này.'
-                  : <>Chưa có kết quả dự đoán cho nhân sự. Hãy bấm <b>Chạy dự đoán AI toàn công ty</b> ở góc trên để phân tích biến động thu nhập.</>}
-              </p>
-            )}
           </div>
+          {!filteredChanges.length && (
+            <p className="p-8 text-center text-sm text-slate-500">
+              {(insights?.topChanges.length ?? 0) > 0
+                ? 'Không có nhân viên nào thuộc nhóm lọc này.'
+                : <>Chưa có kết quả dự đoán cho nhân sự. Hãy bấm <b>Chạy dự đoán AI toàn công ty</b> ở góc trên để phân tích biến động thu nhập.</>}
+            </p>
+          )}
+          <Pagination
+            currentPage={variancePager.page}
+            totalPages={variancePager.totalPages}
+            totalItems={variancePager.totalItems}
+            pageSize={variancePager.pageSize}
+            startItem={variancePager.startItem}
+            endItem={variancePager.endItem}
+            onPageChange={variancePager.setPage}
+            onPageSizeChange={variancePager.setPageSize}
+            itemLabel="nhân viên"
+          />
+          </>
         ) : (
           <p className="p-8 text-center text-sm text-slate-500">Đăng nhập bằng tài khoản HR để xem danh sách biến động thu nhập toàn công ty.</p>
         )}
@@ -1103,7 +1294,7 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
           <span className="rounded-full bg-amber-50 px-3 py-1 text-xs text-amber-800">{authenticated ? pendingProposals.length : '—'} chờ duyệt</span>
         </div>
         <div className="divide-y">
-          {pendingProposals.map((proposal) => (
+          {proposalsPager.items.map((proposal) => (
             <div key={proposal.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
               <div>
                 <b>{proposal.employeeName}</b>
@@ -1131,6 +1322,17 @@ function HrAdmin({ isHr, onRequireLogin }: { isHr: boolean; onRequireLogin: () =
           ))}
           {!pendingProposals.length && <p className="p-6 text-center text-sm text-slate-500">Không còn đề xuất chờ xử lý.</p>}
         </div>
+        <Pagination
+          currentPage={proposalsPager.page}
+          totalPages={proposalsPager.totalPages}
+          totalItems={proposalsPager.totalItems}
+          pageSize={proposalsPager.pageSize}
+          startItem={proposalsPager.startItem}
+          endItem={proposalsPager.endItem}
+          onPageChange={proposalsPager.setPage}
+          onPageSizeChange={proposalsPager.setPageSize}
+          itemLabel="đề xuất"
+        />
       </section>
     </div>
   );

@@ -28,6 +28,7 @@ import httpx
 from sqlalchemy import delete, select
 
 from app.core.config import settings
+from app.core.departments import map_job_family_to_department
 from app.models import (
     AIPrediction,
     AttendanceRecord,
@@ -215,26 +216,11 @@ def _build_title_pool(ml_metadata: dict[str, Any] | None) -> list[tuple[str, str
     if not titles:
         return list(FALLBACK_TITLE_SPECS)
 
-    dept_by_family = {
-        "engineering": "Engineering",
-        "software": "Engineering",
-        "it": "Engineering",
-        "data": "Data Platform",
-        "analytics": "Data Platform",
-        "product": "Product",
-        "design": "Product",
-        "management": "Product",
-    }
     specs: list[tuple[str, str, int, str]] = []
     for title in titles:
         family = str(t2f.get(title, "General"))
         seniority = int(t2s.get(title, 2))
-        dept = "Business Operations"
-        fam_lower = family.lower()
-        for key, mapped_dept in dept_by_family.items():
-            if key in fam_lower:
-                dept = mapped_dept
-                break
+        dept = map_job_family_to_department(family, str(title))
         specs.append((str(title), family, seniority, dept))
     return specs
 

@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { Pagination, usePagination } from '@/components/ui/Pagination';
 import api from '@/lib/axios';
 import { useAuthStore } from '@/store/useAuthStore';
 
@@ -102,6 +103,14 @@ export default function LeaveManagementPage() {
   const visibleLeaves = isReviewer && statusFilter !== 'all' ? allLeaves.filter((i) => i.status === statusFilter) : allLeaves;
   const visibleOvertime = isReviewer && statusFilter !== 'all' ? allOvertime.filter((i) => i.status === statusFilter) : allOvertime;
 
+  const leavePager = usePagination(visibleLeaves, 10);
+  const overtimePager = usePagination(visibleOvertime, 10);
+
+  useEffect(() => {
+    leavePager.resetPage();
+    overtimePager.resetPage();
+  }, [statusFilter]);
+
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-6">
       <header>
@@ -186,9 +195,9 @@ export default function LeaveManagementPage() {
       {leaveQuery.isError && <p role="alert" className="rounded-lg bg-rose-50 p-4 text-sm text-rose-700">Không tải được danh sách đơn. Hãy kiểm tra đăng nhập và quyền Quản lý.</p>}
       {decisionMutation.isError && <p role="alert" className="rounded-lg bg-rose-50 p-4 text-sm text-rose-700">Không cập nhật được quyết định. Chỉ Quản lý phụ trách phòng ban mới được duyệt đơn đang chờ.</p>}
 
-      <section className="rounded-2xl border bg-white shadow-sm">
+      <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
         <h2 className="border-b p-5 font-semibold">{isReviewer ? `Đơn nghỉ phép (${visibleLeaves.length})` : 'Đơn nghỉ của tôi'}</h2>
-        {visibleLeaves.map((item) => (
+        {leavePager.items.map((item) => (
           <article key={item.id} className="flex flex-wrap items-center justify-between gap-4 border-b p-5 last:border-0">
             <div>
               <b>
@@ -214,11 +223,22 @@ export default function LeaveManagementPage() {
           </article>
         ))}
         {!leaveQuery.isLoading && !visibleLeaves.length && <p className="p-6 text-sm text-slate-500">Không có đơn nghỉ phù hợp bộ lọc.</p>}
+        <Pagination
+          currentPage={leavePager.page}
+          totalPages={leavePager.totalPages}
+          totalItems={leavePager.totalItems}
+          pageSize={leavePager.pageSize}
+          startItem={leavePager.startItem}
+          endItem={leavePager.endItem}
+          onPageChange={leavePager.setPage}
+          onPageSizeChange={leavePager.setPageSize}
+          itemLabel="đơn nghỉ phép"
+        />
       </section>
 
-      <section className="rounded-2xl border bg-white shadow-sm">
+      <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
         <h2 className="border-b p-5 font-semibold">{isReviewer ? `Đăng ký làm thêm giờ (${visibleOvertime.length})` : 'Đăng ký làm thêm của tôi'}</h2>
-        {visibleOvertime.map((item) => (
+        {overtimePager.items.map((item) => (
           <article key={item.id} className="flex flex-wrap items-center justify-between gap-4 border-b p-5 last:border-0">
             <div>
               <b>{isReviewer ? `${item.employeeName} (${item.employeeId}) · ` : ''}{item.workDate}</b>
@@ -241,6 +261,17 @@ export default function LeaveManagementPage() {
           </article>
         ))}
         {!overtimeQuery.isLoading && !visibleOvertime.length && <p className="p-6 text-sm text-slate-500">Không có đăng ký OT phù hợp bộ lọc.</p>}
+        <Pagination
+          currentPage={overtimePager.page}
+          totalPages={overtimePager.totalPages}
+          totalItems={overtimePager.totalItems}
+          pageSize={overtimePager.pageSize}
+          startItem={overtimePager.startItem}
+          endItem={overtimePager.endItem}
+          onPageChange={overtimePager.setPage}
+          onPageSizeChange={overtimePager.setPageSize}
+          itemLabel="đăng ký OT"
+        />
       </section>
     </main>
   );

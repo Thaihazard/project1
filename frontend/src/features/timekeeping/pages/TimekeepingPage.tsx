@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, Eye, RotateCcw, Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { Pagination, usePagination } from '@/components/ui/Pagination';
 import api from '@/lib/axios';
 import { FIXED_DEPARTMENTS } from '@/features/employees/api/employeeAdmin';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -247,6 +248,19 @@ export default function TimekeepingPage() {
   const presentCount = filteredRecords.filter((r) => r.status === 'present').length;
   const lateCount = filteredRecords.filter((r) => r.status === 'late').length;
 
+  const attendancePager = usePagination(filteredRecords, 10);
+  const hrLeavePager = usePagination(hrLeaveQuery.data ?? [], 10);
+  const hrOvertimePager = usePagination(hrOvertimeQuery.data ?? [], 10);
+
+  useEffect(() => {
+    attendancePager.resetPage();
+  }, [startDate, endDate, statusFilter, departmentFilter, searchText]);
+
+  useEffect(() => {
+    hrLeavePager.resetPage();
+    hrOvertimePager.resetPage();
+  }, [departmentFilter, hrTab]);
+
   const apiError = records.error as { response?: { status?: number; data?: { detail?: string } } } | null;
   const loadErrorMessage = apiError?.response?.status === 401
     ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để xem dữ liệu chấm công.'
@@ -436,7 +450,7 @@ export default function TimekeepingPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {filteredRecords.map((record) => (
+                  {attendancePager.items.map((record) => (
                     <tr key={record.id}>
                       {isReviewer && (
                         <td className="p-4">
@@ -469,6 +483,17 @@ export default function TimekeepingPage() {
             {!records.isLoading && !filteredRecords.length && (
               <p className="p-8 text-center text-sm text-slate-500">Không có dữ liệu chấm công trong khoảng thời gian đã chọn.</p>
             )}
+            <Pagination
+              currentPage={attendancePager.page}
+              totalPages={attendancePager.totalPages}
+              totalItems={attendancePager.totalItems}
+              pageSize={attendancePager.pageSize}
+              startItem={attendancePager.startItem}
+              endItem={attendancePager.endItem}
+              onPageChange={attendancePager.setPage}
+              onPageSizeChange={attendancePager.setPageSize}
+              itemLabel="lượt chấm công"
+            />
           </section>
         </>
       )}
@@ -499,7 +524,7 @@ export default function TimekeepingPage() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {(hrLeaveQuery.data ?? []).map((item) => (
+                {hrLeavePager.items.map((item) => (
                   <tr key={item.id}>
                     <td className="p-4"><b>{item.employeeName || item.employeeId}</b><small className="block text-slate-500">{item.employeeId}</small></td>
                     <td className="p-4">{item.department ?? '—'}</td>
@@ -520,6 +545,17 @@ export default function TimekeepingPage() {
             </table>
           </div>
           {!hrLeaveQuery.isLoading && !(hrLeaveQuery.data?.length) && <p className="p-8 text-center text-sm text-slate-500">Chưa có đơn nghỉ phép nào.</p>}
+          <Pagination
+            currentPage={hrLeavePager.page}
+            totalPages={hrLeavePager.totalPages}
+            totalItems={hrLeavePager.totalItems}
+            pageSize={hrLeavePager.pageSize}
+            startItem={hrLeavePager.startItem}
+            endItem={hrLeavePager.endItem}
+            onPageChange={hrLeavePager.setPage}
+            onPageSizeChange={hrLeavePager.setPageSize}
+            itemLabel="đơn nghỉ phép"
+          />
         </section>
       )}
 
@@ -549,7 +585,7 @@ export default function TimekeepingPage() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {(hrOvertimeQuery.data ?? []).map((item) => (
+                {hrOvertimePager.items.map((item) => (
                   <tr key={item.id}>
                     <td className="p-4"><b>{item.employeeName}</b><small className="block text-slate-500">{item.employeeId}</small></td>
                     <td className="p-4">{item.department ?? '—'}</td>
@@ -570,6 +606,17 @@ export default function TimekeepingPage() {
             </table>
           </div>
           {!hrOvertimeQuery.isLoading && !(hrOvertimeQuery.data?.length) && <p className="p-8 text-center text-sm text-slate-500">Chưa có đăng ký làm thêm giờ nào.</p>}
+          <Pagination
+            currentPage={hrOvertimePager.page}
+            totalPages={hrOvertimePager.totalPages}
+            totalItems={hrOvertimePager.totalItems}
+            pageSize={hrOvertimePager.pageSize}
+            startItem={hrOvertimePager.startItem}
+            endItem={hrOvertimePager.endItem}
+            onPageChange={hrOvertimePager.setPage}
+            onPageSizeChange={hrOvertimePager.setPageSize}
+            itemLabel="đăng ký OT"
+          />
         </section>
       )}
     </main>

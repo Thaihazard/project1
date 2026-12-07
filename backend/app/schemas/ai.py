@@ -78,6 +78,7 @@ class AIMetadataOutput(APIModel):
     job_titles: list[str] = Field(default_factory=list)
     title_to_family: dict[str, str] = Field(default_factory=dict)
     title_to_seniority: dict[str, int] = Field(default_factory=dict)
+    titles_by_department: dict[str, list[str]] = Field(default_factory=dict)
     categories: dict[str, list[str]] = Field(default_factory=dict)
     field_labels: dict[str, str] = Field(default_factory=dict)
     message: str | None = None
@@ -164,6 +165,7 @@ class TeamMemberInsightOut(APIModel):
     change_percent: float | None = None
     flag: str = "Chưa có AI"
     has_pending_proposal: bool = False
+    top_factors: list[FeatureContribution] = Field(default_factory=list)
 
 
 class TeamInsightsOut(APIModel):
@@ -179,6 +181,24 @@ class TeamInsightsOut(APIModel):
     in_range_count: int
     overpaid_count: int
     members: list[TeamMemberInsightOut] = Field(default_factory=list)
+
+
+class TeamPredictResultOut(APIModel):
+    total_team_members: int
+    predicted_count: int
+    failed_count: int
+    errors: list[dict[str, str]] = Field(default_factory=list)
+    insights: TeamInsightsOut
+
+
+class EmployeeSinglePredictOut(APIModel):
+    employee_id: str
+    employee_name: str
+    department: str
+    title: str
+    current_salary: int
+    flag: str
+    prediction: AIPredictOutput
 
 
 class RetrainStatusOut(APIModel):
