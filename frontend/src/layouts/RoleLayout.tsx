@@ -164,8 +164,8 @@ export default function RoleLayout() {
 
   return (
     <div className="flex min-h-screen bg-olive-50 text-olive-900 transition-colors duration-200 dark:bg-olive-950 dark:text-olive-50">
-      {/* Solid Dark-Olive Full-Height Sidebar (Finance Manager Dashboard reference) */}
-      <aside className="hidden w-64 shrink-0 flex-col justify-between bg-olive-800 py-7 text-olive-100 dark:border-r dark:border-olive-800 dark:bg-olive-950 lg:flex">
+      {/* Solid Dark-Olive Sticky Full-Height Sidebar */}
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col overflow-y-auto bg-olive-800 py-7 text-olive-100 dark:border-r dark:border-olive-800 dark:bg-olive-950 lg:flex">
         <div>
           <Link to="/" className="flex items-center gap-3 px-6">
             <BrandLogo size={32} />
@@ -180,14 +180,6 @@ export default function RoleLayout() {
             <div className="my-5 mx-6 h-px bg-olive-700/70 dark:bg-olive-800" />
             {secondaryItems.map(renderSidebarLink)}
           </nav>
-        </div>
-
-        <div className="mx-5 rounded-xl bg-olive-900/40 p-4 text-xs leading-5 text-olive-300 dark:bg-olive-900/70">
-          <div className="mb-1 flex items-center gap-1.5 font-semibold text-olive-100">
-            <ShieldCheck size={14} className="text-olive-300" />
-            <span>{t('brand.humanInLoop')}</span>
-          </div>
-          {t('role.sidebarNote')}
         </div>
       </aside>
 

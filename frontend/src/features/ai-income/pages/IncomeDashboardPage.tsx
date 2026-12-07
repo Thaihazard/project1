@@ -550,20 +550,46 @@ function Employee() {
           {aiPrediction.isError && <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">{errorDetail || 'ML Service error.'}</p>}
 
           {aiPrediction.data && (
-            <div aria-live="polite" className="olive-spotlight mt-4 p-4 text-xs">
-              <p className="font-semibold text-olive-200">ML Estimate ({aiPrediction.data.modelVersion})</p>
-              <p className="mt-1.5 text-2xl font-bold tabular-nums text-white">
+            <div aria-live="polite" className="mt-5 rounded-2xl border border-olive-200 bg-olive-50/80 p-5 dark:border-olive-700 dark:bg-olive-950/70">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-olive-500 dark:text-olive-400">
+                  {locale === 'en' ? 'AI Salary Estimate' : 'Ước tính lương AI'}
+                </span>
+                <span className="rounded-full bg-olive-200/80 px-2.5 py-0.5 text-[11px] font-semibold text-olive-800 dark:bg-olive-800 dark:text-olive-200">
+                  {aiPrediction.data.modelVersion.replace(/^ml_branch_/, '')}
+                </span>
+              </div>
+
+              <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums text-olive-950 dark:text-olive-50 sm:text-3xl">
                 {fmtPredicted(aiPrediction.data.medianSalary, aiPrediction.data.currency, aiPrediction.data.salaryPeriod, locale)}
               </p>
-              <p className="mt-1 text-olive-200 tabular-nums">
-                Range: <b className="text-white">{fmtPredicted(aiPrediction.data.minSalary, aiPrediction.data.currency, aiPrediction.data.salaryPeriod, locale)} – {fmtPredicted(aiPrediction.data.maxSalary, aiPrediction.data.currency, aiPrediction.data.salaryPeriod, locale)}</b>
+
+              <div className="mt-4 grid gap-3 border-t border-olive-200/80 pt-3.5 text-xs dark:border-olive-800 sm:grid-cols-2">
+                <div>
+                  <span className="block text-olive-500 dark:text-olive-400">
+                    {locale === 'en' ? 'Reference Range' : 'Khoảng tham chiếu'}
+                  </span>
+                  <b className="mt-0.5 block font-semibold tabular-nums text-olive-900 dark:text-olive-100">
+                    {fmt(aiPrediction.data.minSalary)} – {fmt(aiPrediction.data.maxSalary)}
+                  </b>
+                </div>
+                {aiPrediction.data.annualMedianVnd > 0 && (
+                  <div>
+                    <span className="block text-olive-500 dark:text-olive-400">
+                      {locale === 'en' ? 'Annualized Estimate' : 'Quy đổi theo năm'}
+                    </span>
+                    <b className="mt-0.5 block font-semibold tabular-nums text-olive-900 dark:text-olive-100">
+                      {fmt(aiPrediction.data.annualMedianVnd)} {t('common.yearSuffix')}
+                    </b>
+                  </div>
+                )}
+              </div>
+
+              <p className="mt-3 text-[11px] leading-relaxed text-olive-500 dark:text-olive-400">
+                {locale === 'en'
+                  ? 'Benchmark estimate for reference only; final compensation requires formal approval.'
+                  : 'Mức tham chiếu từ mô hình ML theo mặt bằng thị trường VN; chỉ mang tính tham khảo và cần phê duyệt.'}
               </p>
-              {aiPrediction.data.annualMedianVnd > 0 && (
-                <p className="mt-1 text-olive-300 tabular-nums">
-                  Annualized: <b className="text-white">{fmt(aiPrediction.data.annualMedianVnd)} {t('common.yearSuffix')}</b>
-                </p>
-              )}
-              <p className="mt-2 text-olive-300">{aiPrediction.data.disclaimer}</p>
             </div>
           )}
         </section>
@@ -911,12 +937,14 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {levelRows.map((p) => (
             <div key={p.employeeId} className="rounded-xl border border-olive-200/80 p-4 transition hover:border-olive-400 dark:border-olive-700">
-              <div className="flex justify-between gap-2">
-                <div>
-                  <b className="text-olive-950 dark:text-olive-50">{p.employeeName}</b>
-                  <p className="text-xs text-olive-500 dark:text-olive-400">{p.title} · {p.level}</p>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <b className="block truncate text-olive-950 dark:text-olive-50">{p.employeeName}</b>
+                  <p className="mt-0.5 text-xs text-olive-500 dark:text-olive-400">{p.title} · {p.level}</p>
                 </div>
-                <span className="rounded-full bg-olive-100 px-2.5 py-0.5 text-xs font-bold text-olive-800 dark:bg-olive-800 dark:text-olive-200">KPI {p.kpiScore}</span>
+                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-olive-100 px-3 py-1 text-xs font-semibold tabular-nums text-olive-800 dark:bg-olive-800 dark:text-olive-200">
+                  KPI {p.kpiScore}
+                </span>
               </div>
               <div className="mt-3 flex justify-between text-xs text-olive-500 dark:text-olive-400">
                 <span>{locale === 'en' ? 'Current' : 'Lương hiện tại'}</span>

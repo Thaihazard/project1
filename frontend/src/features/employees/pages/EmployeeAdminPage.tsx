@@ -357,17 +357,17 @@ export default function EmployeeAdminPage() {
 
       {(departmentsQuery.data?.length ?? 0) > 0 && (
         <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {(departmentsQuery.data ?? []).map((dept, index) => (
-            <article key={dept.id} className={index === 0 ? 'olive-spotlight p-4' : 'surface-card p-4 transition hover:border-olive-500/50'}>
-              <div className="flex items-center justify-between">
-                <h2 className={`text-sm font-bold ${index === 0 ? 'text-white' : 'text-olive-950 dark:text-white'}`}>{dept.name}</h2>
-                <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${index === 0 ? 'bg-olive-500/20 text-olive-300' : 'bg-olive-50 text-olive-800 dark:bg-olive-500/15 dark:text-olive-300'}`}>
+          {(departmentsQuery.data ?? []).map((dept) => (
+            <article key={dept.id} className="surface-card p-4 transition hover:border-olive-400 dark:hover:border-olive-600">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-olive-950 dark:text-olive-50">{dept.name}</h2>
+                <span className="inline-flex shrink-0 items-center rounded-full bg-olive-100 px-2.5 py-0.5 text-xs font-bold tabular-nums text-olive-800 dark:bg-olive-800 dark:text-olive-200">
                   {dept.employeeCount} NV
                 </span>
               </div>
-              <p className={`mt-1.5 text-xs ${index === 0 ? 'text-olive-300' : 'text-olive-500 dark:text-olive-400'}`}>
+              <p className="mt-1.5 text-xs text-olive-500 dark:text-olive-400">
                 {locale === 'en' ? 'Manager:' : 'Quản lý:'}{' '}
-                <b className={index === 0 ? 'text-olive-300' : 'text-olive-800 dark:text-olive-100'}>{dept.managerName || '—'}</b>
+                <b className="text-olive-800 dark:text-olive-100">{dept.managerName || '—'}</b>
               </p>
             </article>
           ))}
