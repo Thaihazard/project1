@@ -26,6 +26,7 @@ class OvertimeOut(APIModel):
     id: str
     employee_id: str
     employee_name: str
+    department: str | None = None
     work_date: date
     start_time: time
     end_time: time

@@ -1,6 +1,16 @@
 import api from '@/lib/axios';
 export { inferLevelFromExperience } from '../utils/level';
 
+export const FIXED_DEPARTMENTS = ['Engineering', 'Data Platform', 'Product', 'Business Operations'] as const;
+
+export interface DepartmentSummary {
+  id: string;
+  name: string;
+  managerId: string | null;
+  managerName: string | null;
+  employeeCount: number;
+}
+
 export interface ManagedEmployee {
   id: string;
   fullName: string;
@@ -10,6 +20,7 @@ export interface ManagedEmployee {
   level: string;
   role: 'employee' | 'manager';
   isActive: boolean;
+  managerId?: string | null;
   baseSalary: number;
   kpiScore: number;
   softSkillScore?: number | null;
@@ -70,6 +81,19 @@ export interface NewEmployee {
 export type UpdateEmployeePayload = Partial<Omit<NewEmployee, 'initialPassword'>> & {
   terminationDate?: string | null;
 };
+
+export async function getDepartments() {
+  const { data } = await api.get<DepartmentSummary[]>('/employees/departments');
+  return data;
+}
+
+export async function recordEmployeeAssessment(
+  employeeId: string,
+  payload: { kpiScore?: number; softSkillScore?: number; notes?: string },
+) {
+  const { data } = await api.post(`/employees/${encodeURIComponent(employeeId)}/assessments`, payload);
+  return data;
+}
 
 export async function getManagedEmployees() {
   const { data } = await api.get<ManagedEmployee[]>('/employees');

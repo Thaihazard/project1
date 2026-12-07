@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_roles
 from app.core.database import get_db
+from app.core.departments import manager_team_filter
 from app.models.contract import Contract
 from app.models.employee import Employee
 from app.models.user import User
@@ -34,7 +35,10 @@ async def my_contracts(db: AsyncSession = Depends(get_db), user: User = Depends(
 async def contracts(db: AsyncSession = Depends(get_db), user: User = Depends(require_roles("manager", "hr"))) -> list[ContractOut]:
     statement = select(Contract, Employee).join(Employee)
     if user.role == "manager":
-        statement = statement.where(Employee.manager_id == user.employee_id)
+        manager = await db.get(Employee, user.employee_id) if user.employee_id else None
+        if manager is None:
+            return []
+        statement = statement.where(manager_team_filter(manager))
     rows = await db.execute(statement.order_by(Contract.start_date.desc()))
     return [to_out(contract, employee) for contract, employee in rows]
 

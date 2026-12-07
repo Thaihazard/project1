@@ -1,5 +1,6 @@
 from datetime import date
 
+from app.core.departments import FIXED_DEPARTMENTS
 from app.services.employee_level import infer_level_from_experience
 from scripts.seed_company_database import build_company_dataset
 
@@ -32,6 +33,21 @@ def test_build_20_employee_two_period_dataset_integrity() -> None:
     assert len(set(emails)) == 20
     levels = {emp.level for emp in bundle.employees}
     assert {"Fresher", "Junior", "Mid", "Senior", "Lead"}.issubset(levels)
+
+    # 2b. All 4 fixed departments each have 1 dedicated manager + 4 employees
+    assert tuple(d.name for d in bundle.departments) == FIXED_DEPARTMENTS
+    managers = [emp for emp in bundle.employees if emp.role == "manager"]
+    assert len(managers) == 4
+    mgr_by_dept = {m.department: m for m in managers}
+    assert set(mgr_by_dept.keys()) == set(FIXED_DEPARTMENTS)
+    for dept in FIXED_DEPARTMENTS:
+        dept_members = [e for e in bundle.employees if e.department == dept]
+        assert len(dept_members) == 5
+        dept_mgr = mgr_by_dept[dept]
+        assert dept_mgr.manager_id is None
+        for member in dept_members:
+            if member.id != dept_mgr.id:
+                assert member.manager_id == dept_mgr.id
 
     for emp in bundle.employees:
         assert emp.level == infer_level_from_experience(emp.years_experience)

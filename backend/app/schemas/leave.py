@@ -25,6 +25,8 @@ class LeaveDecision(APIModel):
 class LeaveOut(APIModel):
     id: str
     employee_id: str
+    employee_name: str | None = None
+    department: str | None = None
     leave_type: str
     start_date: date
     end_date: date

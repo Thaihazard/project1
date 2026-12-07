@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_roles
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.departments import is_employee_in_manager_team, manager_team_filter
 from app.crud.crud_payroll import get_employee_latest_slip, get_pay_slip, list_pay_periods, list_pay_slips
+from app.models.ai_prediction import AIPrediction
 from app.models.benefit import BenefitEnrollment, BenefitOffering
 from app.models.employee import Employee
 from app.models.leave import LeaveRequest
@@ -25,6 +27,7 @@ from app.schemas.payroll import (
     PayPeriodOut,
     PaySlipOut,
     PaySlipUpdate,
+    PayrollProposalCreate,
     PayrollProposalDecision,
     PayrollProposalOut,
     SyncPayrollToMLResult,
@@ -103,9 +106,71 @@ def proposal_out(proposal: PayrollProposal, employee: Employee) -> PayrollPropos
 
 
 @router.get("/proposals", response_model=list[PayrollProposalOut])
-async def payroll_proposals(db: AsyncSession = Depends(get_db), _: User = Depends(require_roles("hr"))) -> list[PayrollProposalOut]:
-    rows = await db.execute(select(PayrollProposal, Employee).join(Employee).order_by(PayrollProposal.id))
+async def payroll_proposals(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("manager", "hr")),
+) -> list[PayrollProposalOut]:
+    stmt = select(PayrollProposal, Employee).join(Employee)
+    if user.role == "manager":
+        manager = await db.get(Employee, user.employee_id) if user.employee_id else None
+        if manager is None:
+            return []
+        stmt = stmt.where(manager_team_filter(manager))
+    rows = await db.execute(stmt.order_by(PayrollProposal.id.desc()))
     return [proposal_out(proposal, employee) for proposal, employee in rows]
+
+
+@router.post("/proposals", response_model=PayrollProposalOut, status_code=status.HTTP_201_CREATED)
+async def create_payroll_proposal(
+    payload: PayrollProposalCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("manager", "hr")),
+) -> PayrollProposalOut:
+    employee = await db.get(Employee, payload.employee_id)
+    if employee is None or not employee.is_active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy nhân viên đang làm việc")
+    if user.role == "manager":
+        manager = await db.get(Employee, user.employee_id) if user.employee_id else None
+        if manager is None or not is_employee_in_manager_team(employee, manager):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Bạn chỉ có thể đề xuất lương cho nhân viên thuộc phòng ban mình quản lý")
+
+    period_id = payload.pay_period_id
+    if period_id:
+        period = await db.get(PayPeriod, period_id)
+        if period is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Kỳ lương không tồn tại")
+    else:
+        periods = await list_pay_periods(db)
+        if not periods:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Chưa có kỳ lương nào trong hệ thống")
+        period = periods[0]
+
+    latest_pred = await db.scalar(
+        select(AIPrediction)
+        .where(AIPrediction.employee_id == employee.id)
+        .order_by(AIPrediction.created_at.desc())
+        .limit(1)
+    )
+    current_salary = int(employee.base_salary or 0)
+    change_amount = int(round(current_salary * (payload.proposed_change_percent / 100.0)))
+    proposed_salary = max(0, current_salary + change_amount)
+
+    proposal = PayrollProposal(
+        id=f"PROP-{uuid4().hex[:10].upper()}",
+        employee_id=employee.id,
+        pay_period_id=period.id,
+        prediction_id=latest_pred.id if latest_pred else None,
+        current_salary=current_salary,
+        proposed_salary=proposed_salary,
+        proposed_change_percent=round(float(payload.proposed_change_percent), 2),
+        proposed_change_amount=change_amount,
+        reason=payload.reason.strip(),
+        status="pending",
+    )
+    db.add(proposal)
+    await db.commit()
+    await db.refresh(proposal)
+    return proposal_out(proposal, employee)
 
 
 @router.post("/proposals/{proposal_id}/decision", response_model=PayrollProposalOut)
@@ -267,8 +332,14 @@ async def my_payslip(
     user: User = Depends(require_roles("employee", "manager", "hr")),
 ) -> PaySlipOut:
     row = await get_pay_slip(db, pay_slip_id)
-    if row is None or (user.role == "employee" and row[0].employee_id != user.employee_id) or (user.role == "manager" and row[1].manager_id != user.employee_id):
+    if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Payslip not found")
+    if user.role == "employee" and row[0].employee_id != user.employee_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Payslip not found")
+    if user.role == "manager" and row[0].employee_id != user.employee_id:
+        manager = await db.get(Employee, user.employee_id) if user.employee_id else None
+        if manager is None or not is_employee_in_manager_team(row[1], manager):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Payslip not found")
     return to_output(row)
 
 

@@ -26,15 +26,17 @@ import {
   getAIModelReport,
   getHRInsights,
   getRetrainStatus,
+  getTeamInsights,
   predictSalary,
   reloadAIModel,
   runCompanyPredictions,
   type SalaryPredictionInput,
+  type TeamMemberInsight,
 } from '../api/aiSalary';
 import { useAuthStore } from '@/store/useAuthStore';
-import { decidePayrollProposal, getPayrollProposals } from '@/features/payroll/api/proposals';
+import { createPayrollProposal, decidePayrollProposal, getPayrollProposals } from '@/features/payroll/api/proposals';
 import { getMyCompensation } from '@/features/payroll/api/getPaySlips';
-import { getMyEmployeeProfile } from '@/features/employees/api/employeeAdmin';
+import { getMyEmployeeProfile, recordEmployeeAssessment } from '@/features/employees/api/employeeAdmin';
 
 type Role = 'employee' | 'manager' | 'hr';
 const fmt = (n: number) => new Intl.NumberFormat('vi-VN').format(Math.round(n)) + ' ₫';
@@ -394,26 +396,319 @@ function Employee() {
   );
 }
 
-const initial = [
-  { name: 'Nhân viên A', role: 'Senior Engineer', kpi: 92, salary: 28_000_000, proposal: 31_000_000, flag: 'Underpaid', line: 'M 2 18 L 18 13 L 34 15 L 50 8 L 66 10 L 82 3' },
-  { name: 'Nhân viên B', role: 'Mid Engineer', kpi: 74, salary: 22_000_000, proposal: 19_500_000, flag: 'Overpaid', line: 'M 2 3 L 18 8 L 34 7 L 50 13 L 66 12 L 82 20' },
-  { name: 'Nhân viên C', role: 'Senior Engineer', kpi: 89, salary: 29_500_000, proposal: 30_000_000, flag: 'Trong dải', line: 'M 2 15 L 18 11 L 34 13 L 50 8 L 66 9 L 82 5' },
-];
+const MANAGER_LEVEL_FILTERS = ['Tất cả', 'Fresher', 'Junior', 'Mid', 'Senior', 'Lead'] as const;
+
+function buildSparklinePath(values: number[]): string {
+  if (!values.length) return 'M 2 12 L 82 12';
+  if (values.length === 1) {
+    const y = Math.max(3, Math.min(21, Math.round(22 - ((values[0] - 50) / 50) * 18)));
+    return `M 2 ${y} L 82 ${y}`;
+  }
+  const min = Math.min(...values, 60);
+  const max = Math.max(...values, 100);
+  const span = Math.max(1, max - min);
+  return values
+    .map((val, i) => {
+      const x = Math.round(2 + (i / (values.length - 1)) * 80);
+      const y = Math.round(21 - ((val - min) / span) * 18);
+      return `${i === 0 ? 'M' : 'L'} ${x} ${y}`;
+    })
+    .join(' ');
+}
+
 function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireLogin: () => void }) {
   const [message, setMessage] = useState('');
-  const [level, setLevel] = useState('Senior');
-  const rows = level === 'Senior' ? [initial[0], initial[2]] : [initial[1]];
-  const action = (name: string, text: string) => {
-    if (!isManager) return onRequireLogin();
-    setMessage(text + name + '. Đề xuất cần được duyệt trước khi cập nhật lương.');
-  };
+  const [errorMessage, setErrorMessage] = useState('');
+  const [level, setLevel] = useState<string>('Tất cả');
+  const [proposalTarget, setProposalTarget] = useState<TeamMemberInsight | null>(null);
+  const [proposalPct, setProposalPct] = useState('8');
+  const [proposalReason, setProposalReason] = useState('');
+  const [assessTarget, setAssessTarget] = useState<TeamMemberInsight | null>(null);
+  const [assessKpi, setAssessKpi] = useState('85');
+  const [assessSoft, setAssessSoft] = useState('4.2');
+  const [assessNotes, setAssessNotes] = useState('');
+  const queryClient = useQueryClient();
+
+  const teamQuery = useQuery({
+    queryKey: ['ai-salary', 'team-insights'],
+    queryFn: getTeamInsights,
+    enabled: isManager,
+  });
+
+  const submitProposal = useMutation({
+    mutationFn: createPayrollProposal,
+    onSuccess: async () => {
+      setProposalTarget(null);
+      setProposalReason('');
+      setErrorMessage('');
+      setMessage('Đã gửi đề xuất điều chỉnh lương sang hàng đợi phê duyệt của HR.');
+      await queryClient.invalidateQueries({ queryKey: ['ai-salary', 'team-insights'] });
+      await queryClient.invalidateQueries({ queryKey: ['payroll', 'proposals'] });
+    },
+    onError: (err) => {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setMessage('');
+      setErrorMessage(detail || 'Không gửi được đề xuất điều chỉnh lương.');
+    },
+  });
+
+  const submitAssessment = useMutation({
+    mutationFn: ({ id, kpiScore, softSkillScore, notes }: { id: string; kpiScore: number; softSkillScore: number; notes: string }) =>
+      recordEmployeeAssessment(id, { kpiScore, softSkillScore, notes: notes || undefined }),
+    onSuccess: async () => {
+      setAssessTarget(null);
+      setAssessNotes('');
+      setErrorMessage('');
+      setMessage('Đã lưu kết quả đánh giá KPI và điểm năng lực cho nhân viên.');
+      await queryClient.invalidateQueries({ queryKey: ['ai-salary', 'team-insights'] });
+    },
+    onError: (err) => {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setMessage('');
+      setErrorMessage(detail || 'Không lưu được đánh giá hiệu suất.');
+    },
+  });
+
+  if (!isManager) {
+    return (
+      <section className="rounded-3xl border border-indigo-100 bg-white p-8 shadow-sm sm:p-12">
+        <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">Manager dashboard</p>
+        <h2 className="mt-3 text-3xl font-bold text-slate-900">Quản lý phòng ban &amp; công bằng thu nhập</h2>
+        <p className="mt-3 max-w-2xl text-slate-600">Đăng nhập bằng tài khoản Quản lý để xem nhân sự trực thuộc phòng ban, duyệt nghỉ phép/OT, đánh giá KPI và gửi đề xuất điều chỉnh lương tới HR.</p>
+        <button type="button" onClick={onRequireLogin} className="mt-6 inline-flex rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white">Đăng nhập</button>
+      </section>
+    );
+  }
+
+  if (teamQuery.isLoading) {
+    return <p role="status" className="rounded-2xl border bg-white p-6 text-sm text-slate-600">Đang tải dữ liệu phòng ban của bạn…</p>;
+  }
+  if (teamQuery.isError || !teamQuery.data) {
+    return <p role="alert" className="rounded-2xl border bg-rose-50 p-6 text-sm text-rose-700">Không tải được dữ liệu nhóm. Kiểm tra tài khoản Manager đã được liên kết hồ sơ phòng ban chưa.</p>;
+  }
+
+  const insights = teamQuery.data;
+  const members = insights.members;
+  const levelRows = level === 'Tất cả' ? members : members.filter((m) => m.level === level);
+  const totalPendingRequests = insights.pendingLeaveCount + insights.pendingOvertimeCount;
+
   return (
     <div className="space-y-6">
-      <div><p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Manager dashboard</p><Heading title="Hiệu suất và công bằng trong nhóm" subtitle="Tổng quan nhân sự trực thuộc, xu hướng hiệu suất và đề xuất cần xem xét." /></div>
-      <div className="grid gap-4 sm:grid-cols-3"><Metric title="Nhân sự trực thuộc" value={isManager ? '18' : '—'} caption={isManager ? 'Dữ liệu minh họa' : 'Đăng nhập để xem'} /><Metric title="Hiệu suất trung bình" value={isManager ? '84 / 100' : '—'} caption={isManager ? 'Dữ liệu minh họa' : 'Đăng nhập để xem'} /><Metric title="Đề xuất cần xem" value={isManager ? '5' : '—'} caption={isManager ? 'Dữ liệu minh họa' : 'Đăng nhập để xem'} /></div>
-      {message && <div role="status" className="flex justify-between rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">{message}<button onClick={() => setMessage('')} aria-label="Đóng"><X size={16} /></button></div>}
-      <section className="overflow-x-auto rounded-2xl border bg-white shadow-sm"><div className="flex items-center justify-between p-5"><Heading title="Team overview" subtitle={isManager ? 'Dữ liệu minh họa · đề xuất AI cần được quản lý xác minh.' : 'Dữ liệu ẩn trong chế độ khách. Đăng nhập để xem nhóm của bạn.'} /><Users className="text-indigo-600" /></div><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{['Nhân sự', 'Xu hướng', 'KPI', 'Hiện tại', 'Gợi ý AI', 'Cảnh báo', 'Thao tác'].map((x) => <th key={x} className="p-4">{x}</th>)}</tr></thead><tbody className="divide-y">{initial.map((p) => <tr key={p.name}><td className="p-4"><b>{isManager ? p.name : 'Nhân viên ẩn danh'}</b><small className="block text-slate-500">{isManager ? p.role : '—'}</small></td><td className="p-4">{isManager ? <svg viewBox="0 0 84 24" className="h-8 w-20" aria-label={'Xu hướng ' + p.name}><path d={p.line} fill="none" stroke={p.flag === 'Overpaid' ? '#f59e0b' : '#6366f1'} strokeWidth="2.5" /></svg> : '—'}</td><td className="p-4">{isManager ? p.kpi : '—'}</td><td className="p-4">{isManager ? fmt(p.salary) : masked}</td><td className="p-4 font-semibold text-indigo-700">{isManager ? fmt(p.proposal) : masked} <Tip>Ước tính minh họa, cần xác minh.</Tip></td><td className="p-4"><span className={'rounded-full px-2.5 py-1 text-xs font-semibold ' + (p.flag === 'Underpaid' ? 'bg-rose-50 text-rose-700' : p.flag === 'Overpaid' ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700')}>{isManager ? p.flag : 'Demo'}</span></td><td className="p-4">{p.flag === 'Underpaid' ? <button onClick={() => action(p.name, 'Đã ghi nhận đề xuất tăng lương cho ')} className="whitespace-nowrap rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white">Đề xuất tăng lương</button> : p.flag === 'Overpaid' ? <button onClick={() => action(p.name, 'Đã ghi nhận kế hoạch cải thiện cho ')} className="whitespace-nowrap rounded-lg border border-amber-300 px-3 py-2 text-xs text-amber-900">Lập kế hoạch PIP</button> : <span className="text-slate-400">—</span>}</td></tr>)}</tbody></table></section>
-      <section className="rounded-2xl border bg-white p-6 shadow-sm"><div className="flex flex-wrap items-center justify-between gap-3"><Heading title="So sánh cùng cấp bậc" subtitle={isManager ? 'Đối chiếu dữ liệu minh họa giữa các cấp bậc.' : 'Thông tin so sánh được ẩn trong chế độ khách.'} /><select value={level} onChange={(e) => setLevel(e.target.value)} className="rounded-lg border px-3 py-2"><option>Senior</option><option>Mid</option></select></div><div className="mt-4 grid gap-3 sm:grid-cols-2">{rows.map((p) => <div key={p.name} className="rounded-xl border p-4"><div className="flex justify-between"><b>{isManager ? p.name : 'Nhân viên ẩn danh'}</b><span className="text-sm">KPI {isManager ? p.kpi : '—'}</span></div><div className="mt-3 flex justify-between text-sm text-slate-500"><span>Lương</span><b className="text-slate-800">{isManager ? fmt(p.salary) : masked}</b></div><div className="mt-2 flex justify-between text-sm text-slate-500"><span>Gợi ý</span><b className="text-indigo-700">{isManager ? fmt(p.proposal) : masked}</b></div></div>)}</div></section>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Manager · Phòng ban {insights.department}</p>
+          <Heading
+            title={`Hiệu suất & công bằng thu nhập — ${insights.department}`}
+            subtitle={`Trưởng phòng phụ trách: ${insights.managerName} · Dữ liệu thời gian thực của toàn bộ nhân sự trong phòng ban.`}
+          />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/leave" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+            Duyệt nghỉ phép &amp; OT ({totalPendingRequests})
+          </Link>
+          <Link to="/timekeeping" className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+            Xem chấm công nhóm
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric title="Nhân sự trực thuộc" value={String(insights.teamSize)} caption={`Phòng ban ${insights.department}`} />
+        <Metric title="KPI trung bình nhóm" value={insights.teamSize ? `${insights.averageKpi.toFixed(1)} / 100` : '—'} caption="Tính từ đánh giá hiệu suất thật" />
+        <Metric title="Đơn nghỉ / OT chờ duyệt" value={String(totalPendingRequests)} caption={`${insights.pendingLeaveCount} nghỉ phép · ${insights.pendingOvertimeCount} OT`} />
+        <Metric title="Đề xuất lương chờ HR" value={String(insights.pendingProposalsCount)} caption={`${insights.underpaidCount} dưới dải · ${insights.inRangeCount} trong dải · ${insights.overpaidCount} vượt dải`} />
+      </div>
+
+      {message && (
+        <div role="status" className="flex justify-between rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
+          <span>{message}</span>
+          <button onClick={() => setMessage('')} aria-label="Đóng"><X size={16} /></button>
+        </div>
+      )}
+      {errorMessage && (
+        <div role="alert" className="flex justify-between rounded-xl bg-rose-50 p-4 text-sm text-rose-700">
+          <span>{errorMessage}</span>
+          <button onClick={() => setErrorMessage('')} aria-label="Đóng"><X size={16} /></button>
+        </div>
+      )}
+
+      <section className="overflow-x-auto rounded-2xl border bg-white shadow-sm">
+        <div className="flex items-center justify-between border-b p-5">
+          <Heading title={`Nhân sự phòng ${insights.department} (${members.length})`} subtitle="Mức gợi ý AI được cập nhật từ lần chạy dự đoán mới nhất; đề xuất điều chỉnh lương sẽ gửi trực tiếp lên HR duyệt." />
+          <Users className="shrink-0 text-indigo-600" />
+        </div>
+        <table className="w-full min-w-[920px] text-left text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+            <tr>
+              {['Nhân sự', 'Xu hướng KPI', 'KPI / Năng lực', 'Lương hiện tại', 'Gợi ý AI', 'Phân loại', 'Thao tác'].map((x) => (
+                <th key={x} className="p-4">{x}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {members.map((m) => (
+              <tr key={m.employeeId}>
+                <td className="p-4">
+                  <b>{m.employeeName}</b>
+                  <small className="block text-slate-500">{m.title} · <span className="font-semibold text-indigo-700">{m.level}</span></small>
+                </td>
+                <td className="p-4">
+                  <svg viewBox="0 0 84 24" className="h-7 w-20" aria-label={`Xu hướng KPI ${m.employeeName}`}>
+                    <path d={buildSparklinePath(m.kpiHistory)} fill="none" stroke={m.flag === 'Overpaid' ? '#f59e0b' : '#6366f1'} strokeWidth="2.5" />
+                  </svg>
+                </td>
+                <td className="p-4">
+                  <b>{m.kpiScore}</b>
+                  <small className="block text-xs text-slate-500">Năng lực: {m.softSkillScore ?? '—'} / 5</small>
+                </td>
+                <td className="p-4">{fmt(m.currentSalary)}</td>
+                <td className="p-4">
+                  {m.predictedMedian != null ? (
+                    <>
+                      <b className="text-indigo-700">{fmt(m.predictedMedian)}</b>
+                      <small className={`block text-xs ${(m.changePercent ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {(m.changePercent ?? 0) >= 0 ? '+' : ''}{(m.changePercent ?? 0).toFixed(1)}%
+                      </small>
+                    </>
+                  ) : (
+                    <span className="text-xs text-slate-400">Chưa chạy AI</span>
+                  )}
+                </td>
+                <td className="p-4">
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    m.flag === 'Underpaid'
+                      ? 'bg-rose-50 text-rose-700'
+                      : m.flag === 'Overpaid'
+                        ? 'bg-amber-50 text-amber-800'
+                        : m.flag === 'Trong dải'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-slate-100 text-slate-600'
+                  }`}>
+                    {m.flag}
+                  </span>
+                </td>
+                <td className="space-x-2 whitespace-nowrap p-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProposalTarget(m);
+                      const suggested = m.changePercent != null && m.changePercent > 0 ? Math.min(25, Math.max(3, Math.round(m.changePercent))) : 8;
+                      setProposalPct(String(suggested));
+                      setProposalReason('');
+                    }}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    {m.hasPendingProposal ? 'Gửi thêm đề xuất' : 'Đề xuất lương'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssessTarget(m);
+                      setAssessKpi(String(m.kpiScore));
+                      setAssessSoft(String(m.softSkillScore ?? 4));
+                      setAssessNotes('');
+                    }}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Chấm KPI
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!members.length && <p className="p-8 text-center text-sm text-slate-500">Chưa có nhân viên nào thuộc phòng {insights.department}.</p>}
+      </section>
+
+      <section className="rounded-2xl border bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Heading title="So sánh cùng cấp bậc trong phòng ban" subtitle="Đối chiếu dữ liệu lương & hiệu suất thật theo 5 cấp bậc." />
+          <select value={level} onChange={(e) => setLevel(e.target.value)} className="rounded-lg border bg-white px-3 py-2 text-sm">
+            {MANAGER_LEVEL_FILTERS.map((lvl) => <option key={lvl} value={lvl}>{lvl}</option>)}
+          </select>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {levelRows.map((p) => (
+            <div key={p.employeeId} className="rounded-xl border p-4">
+              <div className="flex justify-between gap-2">
+                <div>
+                  <b>{p.employeeName}</b>
+                  <p className="text-xs text-slate-500">{p.title} · {p.level}</p>
+                </div>
+                <span className="text-xs font-semibold text-indigo-700">KPI {p.kpiScore}</span>
+              </div>
+              <div className="mt-3 flex justify-between text-sm text-slate-500"><span>Lương hiện tại</span><b className="text-slate-800">{fmt(p.currentSalary)}</b></div>
+              <div className="mt-1.5 flex justify-between text-sm text-slate-500"><span>Gợi ý AI</span><b className="text-indigo-700">{p.predictedMedian != null ? fmt(p.predictedMedian) : '—'}</b></div>
+            </div>
+          ))}
+        </div>
+        {!levelRows.length && <p className="mt-4 text-sm text-slate-500">Không có nhân viên ở cấp bậc {level} trong phòng ban.</p>}
+      </section>
+
+      {proposalTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setProposalTarget(null); }}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitProposal.mutate({
+                employeeId: proposalTarget.employeeId,
+                proposedChangePercent: Number(proposalPct),
+                reason: proposalReason,
+              });
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <h3 className="text-lg font-bold">Đề xuất điều chỉnh lương · {proposalTarget.employeeName}</h3>
+            <p className="text-xs text-slate-500">Lương hiện tại: <b>{fmt(proposalTarget.currentSalary)}</b>{proposalTarget.predictedMedian != null ? ` · AI tham chiếu: ${fmt(proposalTarget.predictedMedian)}` : ''}</p>
+            <label className="block text-sm">Mức đề xuất thay đổi (%)
+              <input required type="number" min={-50} max={100} step="0.5" value={proposalPct} onChange={(e) => setProposalPct(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            </label>
+            <label className="block text-sm">Lý do đề xuất gửi HR
+              <textarea required minLength={4} rows={3} value={proposalReason} onChange={(e) => setProposalReason(e.target.value)} placeholder="VD: Hoàn thành xuất sắc KPI 2 kỳ liên tiếp, lương đang thấp hơn thị trường." className="mt-1 w-full rounded-lg border px-3 py-2" />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setProposalTarget(null)} className="rounded-lg border px-4 py-2 text-sm">Hủy</button>
+              <button disabled={submitProposal.isPending} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                {submitProposal.isPending ? 'Đang gửi…' : 'Gửi HR phê duyệt'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {assessTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setAssessTarget(null); }}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitAssessment.mutate({
+                id: assessTarget.employeeId,
+                kpiScore: Number(assessKpi),
+                softSkillScore: Number(assessSoft),
+                notes: assessNotes,
+              });
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <h3 className="text-lg font-bold">Đánh giá hiệu suất · {assessTarget.employeeName}</h3>
+            <label className="block text-sm">Điểm KPI (0 – 150)
+              <input required type="number" min={0} max={150} step="0.5" value={assessKpi} onChange={(e) => setAssessKpi(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            </label>
+            <label className="block text-sm">Điểm năng lực / kỹ năng mềm (0 – 5)
+              <input required type="number" min={0} max={5} step="0.1" value={assessSoft} onChange={(e) => setAssessSoft(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            </label>
+            <label className="block text-sm">Nhận xét kỳ đánh giá
+              <textarea rows={3} value={assessNotes} onChange={(e) => setAssessNotes(e.target.value)} placeholder="Nhận xét về kết quả công việc, đóng góp trong kỳ…" className="mt-1 w-full rounded-lg border px-3 py-2" />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setAssessTarget(null)} className="rounded-lg border px-4 py-2 text-sm">Hủy</button>
+              <button disabled={submitAssessment.isPending} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                {submitAssessment.isPending ? 'Đang lưu…' : 'Lưu đánh giá'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

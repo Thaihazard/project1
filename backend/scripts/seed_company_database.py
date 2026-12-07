@@ -419,13 +419,14 @@ def build_company_dataset(
         (3.1, 4.8),   # Senior
         (5.5, 11.0),  # Lead
     ]
-    # Reserve first 3 slots for Lead/Senior managers across departments
-    manager_indices = {0, 1, 2}
+    # Reserve first 4 slots: 1 dedicated Manager for EACH of the 4 fixed departments
+    # EMP-1001: Engineering (username='manager'), EMP-1002: Data Platform, EMP-1003: Product, EMP-1004: Business Operations
+    manager_indices = {0, 1, 2, 3}
     # Reserve last `terminated_count` slots for employees who terminate mid-Period 2
-    terminated_count = max(0, min(terminated_count, count - 4))
+    terminated_count = max(0, min(terminated_count, count - 5))
     terminated_indices = set(range(count - terminated_count, count))
-    # Reserve 1 slot just before terminated_indices for a mid-Period 2 new hire (if count >= 8)
-    new_hire_index = (count - terminated_count - 1) if count >= 8 else -1
+    # Reserve 1 slot just before terminated_indices for a mid-Period 2 new hire (if count >= 9)
+    new_hire_index = (count - terminated_count - 1) if count >= 9 else -1
 
     dept_managers: dict[str, str] = {}
     manager_user_by_emp: dict[str, str] = {}
@@ -458,17 +459,12 @@ def build_company_dataset(
 
         level = infer_level_from_experience(years_exp)
 
-        # Pick title & department strictly aligned with career level & experience
-        if is_manager:
-            target_dept = DEPARTMENTS[idx % len(DEPARTMENTS)][1]
-            title, job_family, seniority_level, department = _pick_title_for_level(
-                title_specs, level, idx, years_exp=years_exp, is_manager=True, preferred_dept=target_dept
-            )
-            department = target_dept
-        else:
-            title, job_family, seniority_level, department = _pick_title_for_level(
-                title_specs, level, idx, years_exp=years_exp, is_manager=False
-            )
+        # Distribute evenly across all 4 fixed departments (1 manager + ~4 employees per department)
+        target_dept = DEPARTMENTS[idx % len(DEPARTMENTS)][1]
+        title, job_family, seniority_level, _suggested_dept = _pick_title_for_level(
+            title_specs, level, idx, years_exp=years_exp, is_manager=is_manager, preferred_dept=target_dept
+        )
+        department = target_dept
 
         # Hire & termination dates
         if is_new_hire:
@@ -576,7 +572,7 @@ def build_company_dataset(
                 role="manager",
                 employee_id=emp_id,
             )
-        elif idx == 3:
+        elif idx == 4:
             user = User(
                 id="USR-EMP-001",
                 username="employee",

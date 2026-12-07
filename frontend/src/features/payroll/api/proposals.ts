@@ -8,6 +8,8 @@ export interface PayrollProposal {
   payPeriodId: string;
   proposedChangePercent: number;
   proposedChangeAmount: number;
+  currentSalary?: number | null;
+  proposedSalary?: number | null;
   reason: string;
   status: 'pending' | 'approved' | 'rejected';
   decidedAt: string | null;
@@ -15,6 +17,16 @@ export interface PayrollProposal {
 
 export async function getPayrollProposals() {
   const { data } = await api.get<PayrollProposal[]>('/payroll/proposals');
+  return data;
+}
+
+export async function createPayrollProposal(payload: {
+  employeeId: string;
+  proposedChangePercent: number;
+  reason: string;
+  payPeriodId?: string;
+}) {
+  const { data } = await api.post<PayrollProposal>('/payroll/proposals', payload);
   return data;
 }
 

@@ -1,6 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.departments import manager_team_filter
 from app.models.employee import Employee
 from app.models.payroll import PayPeriod, PaySlip
 
@@ -19,7 +20,10 @@ async def list_pay_slips(
     if pay_period_id:
         statement = statement.where(PaySlip.pay_period_id == pay_period_id)
     if manager_id:
-        statement = statement.where(Employee.manager_id == manager_id)
+        manager = await db.get(Employee, manager_id)
+        if manager is None:
+            return []
+        statement = statement.where(manager_team_filter(manager))
     statement = statement.order_by(PayPeriod.start_date.desc(), Employee.full_name)
     return list((await db.execute(statement)).all())
 

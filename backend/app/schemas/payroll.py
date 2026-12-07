@@ -102,6 +102,13 @@ class PayrollProposalOut(APIModel):
     decision_note: str | None = None
 
 
+class PayrollProposalCreate(APIModel):
+    employee_id: str = Field(min_length=2, max_length=40)
+    proposed_change_percent: float = Field(ge=-50.0, le=100.0)
+    reason: str = Field(min_length=4, max_length=2000)
+    pay_period_id: str | None = Field(default=None, max_length=40)
+
+
 class PayrollProposalDecision(APIModel):
     decision: str = Field(pattern="^(approved|rejected)$")
     decision_note: str | None = Field(default=None, max_length=2000)

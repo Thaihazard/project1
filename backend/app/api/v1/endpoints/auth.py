@@ -14,8 +14,8 @@ from app.schemas.auth import ChangePasswordRequest, FirebaseLoginRequest, LoginR
 router = APIRouter(prefix="/auth", tags=["auth"])
 ROLE_PERMISSIONS = {
     "employee": ["payslip:read:self", "attendance:write:self", "leave:write:self", "overtime:write:self", "contracts:read:self", "benefits:read:self", "ai:predict:self"],
-    "manager": ["employees:read:team", "attendance:read:team", "leave:review:team", "overtime:review:team", "contracts:read:team", "payroll:read", "ai:predict", "performance:write:team"],
-    "hr": ["employees:read:all", "attendance:read:all", "leave:review:all", "overtime:review:all", "contracts:manage", "benefits:manage", "payroll:read", "payroll:calculate", "payroll:export", "ai:predict", "ai:budget", "payroll:approve"],
+    "manager": ["employees:read:team", "attendance:read:team", "leave:review:team", "overtime:review:team", "contracts:read:team", "payroll:read", "payroll:propose:team", "ai:predict", "performance:write:team"],
+    "hr": ["employees:read:all", "attendance:read:all", "leave:read:all", "overtime:read:all", "contracts:manage", "benefits:manage", "payroll:read", "payroll:calculate", "payroll:export", "ai:predict", "payroll:approve"],
 }
 
 

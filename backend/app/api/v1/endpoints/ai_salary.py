@@ -9,8 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.departments import manager_team_filter
 from app.models.ai_prediction import AIPrediction
 from app.models.employee import Employee
+from app.models.leave import LeaveRequest
+from app.models.overtime import OvertimeRequest
+from app.models.payroll_proposal import PayrollProposal
+from app.models.performance_assessment import EmployeePerformanceAssessment
 from app.models.user import User
 from app.schemas.ai import (
     AIMetadataOutput,
@@ -22,6 +27,8 @@ from app.schemas.ai import (
     FeatureContribution,
     HRInsightsOut,
     RetrainStatusOut,
+    TeamInsightsOut,
+    TeamMemberInsightOut,
 )
 from app.services.ai_engine import salary_prediction_service
 from app.services.employee_level import employee_to_ml_predict_body
@@ -259,6 +266,161 @@ async def get_hr_insights(
     _: User = Depends(require_roles("hr")),
 ) -> HRInsightsOut:
     return await _build_hr_insights(db)
+
+
+@router.get("/team-insights", response_model=TeamInsightsOut)
+async def get_team_insights(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+) -> TeamInsightsOut:
+    if not user.employee_id:
+        raise HTTPException(status_code=404, detail="Tài khoản Manager chưa được liên kết với hồ sơ nhân sự.")
+    manager = await db.get(Employee, user.employee_id)
+    if manager is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ Manager.")
+
+    team_members = list(
+        await db.scalars(
+            select(Employee)
+            .where(manager_team_filter(manager), Employee.is_active.is_(True))
+            .order_by(Employee.full_name)
+        )
+    )
+    member_ids = [m.id for m in team_members]
+
+    if not member_ids:
+        return TeamInsightsOut(
+            manager_id=manager.id,
+            manager_name=manager.full_name,
+            department=manager.department,
+            team_size=0,
+            average_kpi=0.0,
+            pending_proposals_count=0,
+            pending_leave_count=0,
+            pending_overtime_count=0,
+            underpaid_count=0,
+            in_range_count=0,
+            overpaid_count=0,
+            members=[],
+        )
+
+    preds = list(
+        await db.scalars(
+            select(AIPrediction)
+            .where(AIPrediction.employee_id.in_(member_ids))
+            .order_by(desc(AIPrediction.created_at))
+        )
+    )
+    latest_pred_by_emp: dict[str, AIPrediction] = {}
+    for pred in preds:
+        if pred.employee_id and pred.employee_id not in latest_pred_by_emp:
+            latest_pred_by_emp[pred.employee_id] = pred
+
+    assessments = list(
+        await db.scalars(
+            select(EmployeePerformanceAssessment)
+            .where(EmployeePerformanceAssessment.employee_id.in_(member_ids))
+            .order_by(EmployeePerformanceAssessment.assessed_on.asc())
+        )
+    )
+    kpi_hist_by_emp: dict[str, list[float]] = {}
+    for a in assessments:
+        if a.kpi_score is not None:
+            kpi_hist_by_emp.setdefault(a.employee_id, []).append(round(float(a.kpi_score), 1))
+
+    pending_proposals = list(
+        await db.scalars(
+            select(PayrollProposal).where(
+                PayrollProposal.employee_id.in_(member_ids),
+                PayrollProposal.status == "pending",
+            )
+        )
+    )
+    pending_prop_emp_ids = {p.employee_id for p in pending_proposals}
+
+    pending_leaves = list(
+        await db.scalars(
+            select(LeaveRequest.id).where(
+                LeaveRequest.employee_id.in_(member_ids),
+                LeaveRequest.status == "pending",
+            )
+        )
+    )
+    pending_ot = list(
+        await db.scalars(
+            select(OvertimeRequest.id).where(
+                OvertimeRequest.employee_id.in_(member_ids),
+                OvertimeRequest.status == "pending",
+            )
+        )
+    )
+
+    items: list[TeamMemberInsightOut] = []
+    underpaid = 0
+    in_range = 0
+    overpaid = 0
+
+    for emp in team_members:
+        pred = latest_pred_by_emp.get(emp.id)
+        current = int(emp.base_salary or 0)
+        pred_min = int(pred.predicted_min) if pred else None
+        pred_med = int(pred.predicted_median) if pred else None
+        pred_max = int(pred.predicted_max) if pred else None
+        delta_amt = (pred_med - current) if pred_med is not None else None
+        delta_pct = round(((pred_med / current) - 1.0) * 100.0, 2) if (pred_med is not None and current > 0) else None
+
+        if delta_pct is not None:
+            flag = _classify_variance(delta_pct)
+            if flag == "Underpaid":
+                underpaid += 1
+            elif flag == "Overpaid":
+                overpaid += 1
+            else:
+                in_range += 1
+        else:
+            flag = "Chưa có AI"
+
+        hist = kpi_hist_by_emp.get(emp.id, [])
+        if not hist:
+            hist = [round(float(emp.kpi_score), 1)]
+
+        items.append(
+            TeamMemberInsightOut(
+                employee_id=emp.id,
+                employee_name=emp.full_name,
+                department=emp.department,
+                title=emp.title,
+                level=emp.level,
+                kpi_score=round(float(emp.kpi_score), 1),
+                soft_skill_score=round(float(emp.soft_skill_score), 1) if emp.soft_skill_score is not None else None,
+                years_experience=emp.years_experience,
+                kpi_history=hist[-6:],
+                current_salary=current,
+                predicted_min=pred_min,
+                predicted_median=pred_med,
+                predicted_max=pred_max,
+                change_amount=delta_amt,
+                change_percent=delta_pct,
+                flag=flag,
+                has_pending_proposal=emp.id in pending_prop_emp_ids,
+            )
+        )
+
+    avg_kpi = round(sum(float(m.kpi_score) for m in team_members) / len(team_members), 1)
+    return TeamInsightsOut(
+        manager_id=manager.id,
+        manager_name=manager.full_name,
+        department=manager.department,
+        team_size=len(team_members),
+        average_kpi=avg_kpi,
+        pending_proposals_count=len(pending_proposals),
+        pending_leave_count=len(pending_leaves),
+        pending_overtime_count=len(pending_ot),
+        underpaid_count=underpaid,
+        in_range_count=in_range,
+        overpaid_count=overpaid,
+        members=items,
+    )
 
 
 @router.post("/predict-company", response_model=CompanyPredictResultOut)

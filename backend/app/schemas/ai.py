@@ -146,6 +146,41 @@ class CompanyPredictResultOut(APIModel):
     insights: HRInsightsOut
 
 
+class TeamMemberInsightOut(APIModel):
+    employee_id: str
+    employee_name: str
+    department: str
+    title: str
+    level: str
+    kpi_score: float
+    soft_skill_score: float | None = None
+    years_experience: float | None = None
+    kpi_history: list[float] = Field(default_factory=list)
+    current_salary: int
+    predicted_min: int | None = None
+    predicted_median: int | None = None
+    predicted_max: int | None = None
+    change_amount: int | None = None
+    change_percent: float | None = None
+    flag: str = "Chưa có AI"
+    has_pending_proposal: bool = False
+
+
+class TeamInsightsOut(APIModel):
+    manager_id: str
+    manager_name: str
+    department: str
+    team_size: int
+    average_kpi: float
+    pending_proposals_count: int
+    pending_leave_count: int
+    pending_overtime_count: int
+    underpaid_count: int
+    in_range_count: int
+    overpaid_count: int
+    members: list[TeamMemberInsightOut] = Field(default_factory=list)
+
+
 class RetrainStatusOut(APIModel):
     service_available: bool = True
     running: bool = False

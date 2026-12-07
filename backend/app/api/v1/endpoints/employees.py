@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_roles
 from app.core.database import get_db
+from app.core.departments import FIXED_DEPARTMENT_SPECS, is_employee_in_manager_team
 from app.core.security import hash_password
 from app.crud.crud_employee import list_employees
 from app.models.compensation_history import EmployeeCompensationHistory
@@ -21,6 +22,7 @@ from app.models.payroll import PayPeriod, PaySlip
 from app.models.performance_assessment import EmployeePerformanceAssessment
 from app.models.user import User
 from app.schemas.employee import (
+    DepartmentSummaryOut,
     EmployeeAssessmentCreate,
     EmployeeCreate,
     EmployeeEmailUpdate,
@@ -62,7 +64,7 @@ OPTIONAL_IMPORT_FIELDS = (
 )
 
 
-def make_employee_and_user(payload: EmployeeCreate) -> tuple[Employee, User]:
+def make_employee_and_user(payload: EmployeeCreate, resolved_manager_id: str | None = None) -> tuple[Employee, User]:
     employee_id = f"EMP-{uuid4().hex[:12].upper()}"
     resolved_level = resolve_employee_level(payload.years_experience, payload.level)
     exp = payload.years_experience
@@ -81,6 +83,7 @@ def make_employee_and_user(payload: EmployeeCreate) -> tuple[Employee, User]:
         department=payload.department,
         level=resolved_level,
         role=payload.role,
+        manager_id=None if payload.role == "manager" else (payload.manager_id or resolved_manager_id),
         base_salary=payload.base_salary,
         kpi_score=payload.kpi_score,
         soft_skill_score=payload.soft_skill_score,
@@ -191,6 +194,44 @@ async def _record_salary_change(
             recalculate_slip(slip, dependents_count=employee.dependents_count)
 
 
+async def _find_department_manager_id(db: AsyncSession, department: str, exclude_id: str | None = None) -> str | None:
+    stmt = (
+        select(Employee.id)
+        .where(
+            Employee.department == department,
+            Employee.role == "manager",
+            Employee.is_active.is_(True),
+        )
+        .order_by(Employee.id)
+        .limit(1)
+    )
+    if exclude_id:
+        stmt = stmt.where(Employee.id != exclude_id)
+    return await db.scalar(stmt)
+
+
+@router.get("/departments", response_model=list[DepartmentSummaryOut])
+async def list_departments(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> list[DepartmentSummaryOut]:
+    active_emps = list(await db.scalars(select(Employee).where(Employee.is_active.is_(True)).order_by(Employee.id)))
+    results: list[DepartmentSummaryOut] = []
+    for dept_id, dept_name in FIXED_DEPARTMENT_SPECS:
+        dept_members = [e for e in active_emps if e.department == dept_name]
+        mgr = next((e for e in dept_members if e.role == "manager"), None)
+        results.append(
+            DepartmentSummaryOut(
+                id=dept_id,
+                name=dept_name,
+                manager_id=mgr.id if mgr else None,
+                manager_name=mgr.full_name if mgr else None,
+                employee_count=len(dept_members),
+            )
+        )
+    return results
+
+
 @router.get("/me", response_model=EmployeeOut)
 async def get_my_employee_profile(
     db: AsyncSession = Depends(get_db),
@@ -230,11 +271,30 @@ async def create_employee(
     user: User = Depends(require_roles("hr")),
 ) -> EmployeeOut:
     await ensure_emails_available(db, [payload.email])
-    employee, account = make_employee_and_user(payload)
+    dept_manager_id = (
+        None
+        if payload.role == "manager"
+        else (payload.manager_id or await _find_department_manager_id(db, payload.department))
+    )
+    employee, account = make_employee_and_user(payload, resolved_manager_id=dept_manager_id)
     try:
         # Flush parent Employee before dependent User and CompensationHistory (required by PostgreSQL FKs)
         db.add(employee)
         await db.flush()
+        if employee.role == "manager":
+            # Auto-link unassigned active employees in this department to the new department manager
+            unassigned = list(
+                await db.scalars(
+                    select(Employee).where(
+                        Employee.department == employee.department,
+                        Employee.role != "manager",
+                        Employee.manager_id.is_(None),
+                        Employee.id != employee.id,
+                    )
+                )
+            )
+            for member in unassigned:
+                member.manager_id = employee.id
         db.add(account)
         await db.flush()
         db.add(
@@ -310,6 +370,13 @@ async def update_employee(
         if linked_user is not None:
             linked_user.role = updates["role"]
 
+    target_role = updates.get("role", employee.role)
+    target_dept = updates.get("department", employee.department)
+    if target_role == "manager":
+        updates["manager_id"] = None
+    elif ("department" in updates or "role" in updates) and "manager_id" not in updates:
+        updates["manager_id"] = await _find_department_manager_id(db, target_dept, exclude_id=employee.id)
+
     for field, value in updates.items():
         setattr(employee, field, value)
 
@@ -377,7 +444,16 @@ async def import_employees(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"message": "CSV validation failed", "errors": errors[:30]})
 
     await ensure_emails_available(db, [employee.email for _, employee in parsed])
-    records = [make_employee_and_user(employee) for _, employee in parsed]
+    dept_managers: dict[str, str | None] = {}
+    for _, dept_name in FIXED_DEPARTMENT_SPECS:
+        dept_managers[dept_name] = await _find_department_manager_id(db, dept_name)
+    records = [
+        make_employee_and_user(
+            emp_in,
+            resolved_manager_id=None if emp_in.role == "manager" else dept_managers.get(emp_in.department),
+        )
+        for _, emp_in in parsed
+    ]
     try:
         # Flush parent Employees before dependent Users and CompensationHistory (PostgreSQL FK order)
         db.add_all([employee for employee, _account in records])
@@ -450,11 +526,15 @@ async def record_employee_assessment(
     employee_id: str,
     payload: EmployeeAssessmentCreate,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("hr")),
+    user: User = Depends(require_roles("manager", "hr")),
 ) -> dict[str, str | int | float | None]:
     employee = await db.get(Employee, employee_id)
     if employee is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
+    if user.role == "manager":
+        manager = await db.get(Employee, user.employee_id) if user.employee_id else None
+        if manager is None or not is_employee_in_manager_team(employee, manager):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Bạn chỉ có thể đánh giá nhân viên thuộc phòng ban mình quản lý")
     values = payload.model_dump(exclude={"notes"})
     if not any(value is not None for value in values.values()):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Provide at least one assessment value")

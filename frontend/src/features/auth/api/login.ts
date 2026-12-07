@@ -16,3 +16,7 @@ export async function loginWithFirebase(credential: string) {
   const { data } = await api.post<LoginResult>('/auth/firebase', { credential });
   return data;
 }
+
+export async function changePassword(currentPassword: string, newPassword: string) {
+  await api.post('/auth/change-password', { currentPassword, newPassword });
+}

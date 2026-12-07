@@ -132,6 +132,41 @@ export interface CompanyPredictResult {
   insights: HRInsights;
 }
 
+export interface TeamMemberInsight {
+  employeeId: string;
+  employeeName: string;
+  department: string;
+  title: string;
+  level: string;
+  kpiScore: number;
+  softSkillScore: number | null;
+  yearsExperience: number | null;
+  kpiHistory: number[];
+  currentSalary: number;
+  predictedMin: number | null;
+  predictedMedian: number | null;
+  predictedMax: number | null;
+  changeAmount: number | null;
+  changePercent: number | null;
+  flag: string;
+  hasPendingProposal: boolean;
+}
+
+export interface TeamInsights {
+  managerId: string;
+  managerName: string;
+  department: string;
+  teamSize: number;
+  averageKpi: number;
+  pendingProposalsCount: number;
+  pendingLeaveCount: number;
+  pendingOvertimeCount: number;
+  underpaidCount: number;
+  inRangeCount: number;
+  overpaidCount: number;
+  members: TeamMemberInsight[];
+}
+
 export interface RetrainStatus {
   serviceAvailable: boolean;
   running: boolean;
@@ -179,6 +214,11 @@ export async function predictSalary(input: SalaryPredictionInput): Promise<Salar
 
 export async function getHRInsights(): Promise<HRInsights> {
   const { data } = await api.get<HRInsights>('/ai-salary/hr-insights');
+  return data;
+}
+
+export async function getTeamInsights(): Promise<TeamInsights> {
+  const { data } = await api.get<TeamInsights>('/ai-salary/team-insights');
   return data;
 }
 

@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from app.core.departments import DepartmentLiteral
 from app.schemas.common import APIModel
 
 
@@ -16,6 +17,14 @@ def _validate_email(value: str) -> str:
     return email
 
 
+class DepartmentSummaryOut(APIModel):
+    id: str
+    name: str
+    manager_id: str | None = None
+    manager_name: str | None = None
+    employee_count: int = 0
+
+
 class EmployeeOut(APIModel):
     id: str
     full_name: str
@@ -25,6 +34,7 @@ class EmployeeOut(APIModel):
     level: str
     role: str
     is_active: bool = True
+    manager_id: str | None = None
     base_salary: int
     kpi_score: float
     soft_skill_score: float | None = None
@@ -62,9 +72,10 @@ class EmployeeCreate(APIModel):
     full_name: str = Field(min_length=2, max_length=160)
     email: str = Field(min_length=3, max_length=255)
     title: str = Field(min_length=2, max_length=160)
-    department: str = Field(min_length=2, max_length=120)
+    department: DepartmentLiteral
     level: str | None = Field(default=None, max_length=40)
     role: Literal["employee", "manager"] = "employee"
+    manager_id: str | None = Field(default=None, max_length=40)
     base_salary: int = Field(ge=0, le=1_000_000_000)
     kpi_score: float = Field(default=80, ge=0, le=150)
     soft_skill_score: float = Field(default=4, ge=0, le=5)
@@ -130,9 +141,10 @@ class EmployeeUpdate(APIModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=160)
     email: str | None = Field(default=None, min_length=3, max_length=255)
     title: str | None = Field(default=None, min_length=2, max_length=160)
-    department: str | None = Field(default=None, min_length=2, max_length=120)
+    department: DepartmentLiteral | None = None
     level: str | None = Field(default=None, max_length=40)
     role: Literal["employee", "manager"] | None = None
+    manager_id: str | None = Field(default=None, max_length=40)
     base_salary: int | None = Field(default=None, ge=0, le=1_000_000_000)
     kpi_score: float | None = Field(default=None, ge=0, le=150)
     soft_skill_score: float | None = Field(default=None, ge=0, le=5)
