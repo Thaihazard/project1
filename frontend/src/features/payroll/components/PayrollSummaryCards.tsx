@@ -6,7 +6,7 @@ const money = (amount: number) => new Intl.NumberFormat('vi-VN').format(amount) 
 export function PayrollSummaryCards({ summary }: { summary: IPayrollSummary }) {
   const { locale } = useTranslation();
   const cards: Array<[string, string]> = [
-    [locale === 'en' ? 'Employees' : 'Nhân viên', summary.employeeCount.toLocaleString('vi-VN')],
+    [locale === 'en' ? 'Employees' : 'Phiếu Lương', summary.employeeCount.toLocaleString('vi-VN')],
     [locale === 'en' ? 'Total Gross' : 'Tổng quỹ lương', money(summary.totalGross)],
     [locale === 'en' ? 'Total Net' : 'Thực nhận', money(summary.totalNet)],
     [locale === 'en' ? 'Income Tax (PIT)' : 'Thuế TNCN', money(summary.totalTax)],

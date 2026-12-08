@@ -5,11 +5,11 @@
 @layer base {
   html {
     scrollbar-gutter: stable;
-    font-family: 'Montserrat', system-ui, -apple-system, sans-serif;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
   }
 
   body {
-    font-family: 'Montserrat', system-ui, -apple-system, sans-serif;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
     @apply bg-olive-50 text-olive-900 transition-colors duration-200 dark:bg-olive-950 dark:text-olive-50;
   }
 
