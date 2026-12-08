@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
+import { ModalPortal } from '@/components/ui/ModalPortal';
 import { Pagination, usePagination } from '@/components/ui/Pagination';
 import {
   FIXED_DEPARTMENTS,
@@ -262,7 +263,7 @@ export default function EmployeeAdminPage() {
   }
 
   function updateCreateAge(raw: string) {
-    const nextAge = raw === '' ? null : Math.max(18, Math.min(90, Number(raw)));
+    const nextAge = raw === '' ? null : Math.max(18, Math.min(90, Math.round(Number(raw))));
     const maxExp = nextAge != null ? Math.max(0, +(nextAge - 18).toFixed(1)) : null;
     const nextExp =
       form.yearsExperience != null && maxExp != null && form.yearsExperience > maxExp
@@ -419,7 +420,7 @@ export default function EmployeeAdminPage() {
               </label>
 
               <label className="text-xs font-semibold text-olive-700 dark:text-olive-200">Tuổi (≥ 18)
-                <input type="number" min={18} max={90} value={form.age ?? ''} onChange={(e) => updateCreateAge(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm font-normal" />
+                <input type="number" min={18} max={90} step={1} value={form.age != null ? Math.round(form.age) : ''} onChange={(e) => updateCreateAge(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm font-normal" />
               </label>
               <label className="text-xs font-semibold text-olive-700 dark:text-olive-200">Giới tính
                 <select value={form.gender ?? 'Male'} onChange={(e) => setForm({ ...form, gender: e.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm font-normal">
@@ -579,7 +580,7 @@ export default function EmployeeAdminPage() {
                   </td>
                   <td className="p-4 text-xs text-olive-500 tabular-nums dark:text-olive-400">
                     <div>{employee.yearsExperience ?? '—'} yrs</div>
-                    <div>Age: {employee.age ?? '—'} · {employee.educationLevel ?? '—'}</div>
+                    <div>Age: {employee.age != null ? Math.round(employee.age) : '—'} · {employee.educationLevel ?? '—'}</div>
                   </td>
                   <td className="p-4">{employee.department}</td>
                   <td className="p-4 font-semibold tabular-nums text-olive-700 dark:text-olive-300">{new Intl.NumberFormat('vi-VN').format(employee.baseSalary)} ₫</td>
@@ -591,7 +592,13 @@ export default function EmployeeAdminPage() {
                   <td className="space-x-3 whitespace-nowrap p-4">
                     <button
                       type="button"
-                      onClick={() => { setEditing({ ...employee }); setEditLevelManual(false); }}
+                      onClick={() => {
+                        setEditing({
+                          ...employee,
+                          age: employee.age != null ? Math.round(employee.age) : null,
+                        });
+                        setEditLevelManual(false);
+                      }}
                       className="rounded-lg border border-moss-600/30 bg-moss-50 px-2.5 py-1 text-xs font-semibold text-moss-800 transition hover:border-moss-600 hover:bg-moss-100 dark:border-moss-500/40 dark:bg-moss-950/60 dark:text-moss-200 dark:hover:bg-moss-900"
                     >
                       {t('common.edit')}
@@ -639,7 +646,7 @@ export default function EmployeeAdminPage() {
       </section>
 
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setEditing(null); }}>
+        <ModalPortal onClose={() => setEditing(null)}>
           <section role="dialog" aria-modal="true" className="surface-card max-h-[90vh] w-full max-w-4xl overflow-y-auto p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-olive-100 pb-4 dark:border-olive-700">
               <div>
@@ -717,9 +724,10 @@ export default function EmployeeAdminPage() {
                     type="number"
                     min={18}
                     max={90}
-                    value={editing.age ?? ''}
+                    step={1}
+                    value={editing.age != null ? Math.round(editing.age) : ''}
                     onChange={(e) => {
-                      const nextAge = e.target.value === '' ? null : Math.max(18, Math.min(90, Number(e.target.value)));
+                      const nextAge = e.target.value === '' ? null : Math.max(18, Math.min(90, Math.round(Number(e.target.value))));
                       const maxExp = nextAge != null ? Math.max(0, +(nextAge - 18).toFixed(1)) : null;
                       const nextExp = editing.yearsExperience != null && maxExp != null && editing.yearsExperience > maxExp ? maxExp : editing.yearsExperience;
                       const nextTenure = editing.simYearsAtCompany != null && nextExp != null ? Math.min(editing.simYearsAtCompany, nextExp) : editing.simYearsAtCompany;
@@ -846,7 +854,7 @@ export default function EmployeeAdminPage() {
               </div>
             </form>
           </section>
-        </div>
+        </ModalPortal>
       )}
     </main>
   );

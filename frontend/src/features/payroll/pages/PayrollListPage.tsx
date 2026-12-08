@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { ModalPortal } from '@/components/ui/ModalPortal';
 import { Pagination, usePagination } from '@/components/ui/Pagination';
 import {
   createPayPeriod,
@@ -321,7 +322,7 @@ export const PayrollListPage = () => {
       )}
 
       {editingSlip && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setEditingSlip(null); }}>
+        <ModalPortal onClose={() => setEditingSlip(null)}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -349,7 +350,7 @@ export const PayrollListPage = () => {
               <button disabled={saveDraftSlip.isPending} className="btn-olive">{saveDraftSlip.isPending ? t('common.saving') : t('common.save')}</button>
             </div>
           </form>
-        </div>
+        </ModalPortal>
       )}
 
       <PaySlipDetailModal paySlip={selectedSlip} onClose={() => setSelectedSlip(null)} />

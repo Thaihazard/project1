@@ -6,6 +6,12 @@ import { calculatePayrollTotals } from '../src/features/payroll/utils/payroll-ca
 import { formatVnd } from '../src/utils/currency.ts';
 import { getPaginationWindow, paginateItems } from '../src/utils/pagination.ts';
 import { dictionaries, translate } from '../src/i18n/translate.ts';
+import {
+  computeDonutSegments,
+  computeLargestRemainderPercents,
+  normalizePredictionAge,
+  normalizePredictionExperience,
+} from '../src/utils/chart.ts';
 
 test('inferLevelFromExperience maps all experience thresholds correctly', () => {
   assert.equal(inferLevelFromExperience(null), 'Fresher');
@@ -111,4 +117,51 @@ test('i18n dictionaries vi and en have identical keys and working interpolation'
     translate('vi', 'pagination.showing', { start: 1, end: 10, total: 50, label: 'nhân viên' }),
     'Hiển thị 1–10 / 50 nhân viên',
   );
+});
+
+test('computeLargestRemainderPercents sums to 100 for positive totals and 0 for empty', () => {
+  assert.deepEqual(computeLargestRemainderPercents([6, 8, 4]), [33, 45, 22]);
+  assert.equal(computeLargestRemainderPercents([6, 8, 4]).reduce((a, b) => a + b, 0), 100);
+  assert.deepEqual(computeLargestRemainderPercents([1, 1, 1]), [34, 33, 33]);
+  assert.deepEqual(computeLargestRemainderPercents([0, 10, 0]), [0, 100, 0]);
+  assert.deepEqual(computeLargestRemainderPercents([0, 0, 0]), [0, 0, 0]);
+});
+
+test('computeDonutSegments produces exact full circumference with non-positive offsets', () => {
+  const r = 56;
+  const circ = 2 * Math.PI * r;
+  const segs = computeDonutSegments([6, 8, 4], r, 2.5);
+
+  // Total raw arc lengths equal exact circumference
+  const totalLen = segs.reduce((acc, s) => acc + s.length, 0);
+  assert.ok(Math.abs(totalLen - circ) < 1e-6);
+
+  // First segment starts cleanly at 0 (12 o'clock after -90deg rotation), never positive
+  assert.equal(segs[0].dashOffset, 0);
+  for (const s of segs) {
+    assert.ok(s.dashOffset <= 0, `Expected dashOffset <= 0, got ${s.dashOffset}`);
+  }
+
+  // Exact proportions match 6/18, 8/18, 4/18
+  assert.ok(Math.abs(segs[0].exactPct - (6 / 18) * 100) < 1e-6);
+  assert.ok(Math.abs(segs[1].exactPct - (8 / 18) * 100) < 1e-6);
+  assert.ok(Math.abs(segs[2].exactPct - (4 / 18) * 100) < 1e-6);
+
+  // Single 100% segment closes cleanly with zero gap
+  const single = computeDonutSegments([0, 12, 0], r, 2.5);
+  assert.ok(Math.abs(single[1].dashLength - circ) < 1e-6);
+  assert.equal(single[0].dashLength, 0);
+  assert.equal(single[2].dashLength, 0);
+});
+
+test('normalizePredictionAge and normalizePredictionExperience round decimal profile values cleanly', () => {
+  assert.equal(normalizePredictionAge(34.7), 35);
+  assert.equal(normalizePredictionAge(15.2), 18);
+  assert.equal(normalizePredictionAge(80), 65);
+  assert.equal(normalizePredictionAge(null, 29), 29);
+
+  assert.equal(normalizePredictionExperience(9.1, 35), 9);
+  assert.equal(normalizePredictionExperience(9.3, 35), 9.5);
+  assert.equal(normalizePredictionExperience(25, 30), 12); // clamped to 30 - 18
+  assert.equal(normalizePredictionExperience(-2, 25), 0);
 });

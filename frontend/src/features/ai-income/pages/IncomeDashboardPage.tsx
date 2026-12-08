@@ -20,8 +20,10 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { ModalPortal } from '@/components/ui/ModalPortal';
 import { Pagination, usePagination } from '@/components/ui/Pagination';
 import { ThemeLangControls } from '@/components/ui/ThemeLangControls';
+import { computeDonutSegments, normalizePredictionAge, normalizePredictionExperience } from '@/utils/chart';
 import {
   exportEmployeePredictionsCsv,
   exportModelReportCsv,
@@ -99,7 +101,7 @@ function SemiGauge({ value, max = 100, label, sublabel }: { value: number; max?:
         <path
           d="M 17 75 A 58 58 0 0 1 133 75"
           fill="none"
-          className="stroke-olive-700 dark:stroke-olive-400"
+          className="stroke-moss-600 dark:stroke-moss-400"
           strokeWidth="10"
           strokeLinecap="round"
           strokeDasharray={halfCirc}
@@ -132,39 +134,56 @@ function PayEquityDonut({
   centerValue: string;
   locale: 'vi' | 'en';
 }) {
-  const total = Math.max(1, underpaid + inRange + overpaid);
   const r = 56;
-  const circ = 2 * Math.PI * r;
-  const segs = [
-    { label: 'Underpaid', count: underpaid, pct: Math.round((underpaid / total) * 100), stroke: '#C25E5E', bar: 'bg-rose-500' },
-    { label: locale === 'en' ? 'In Range' : 'Trong dải', count: inRange, pct: Math.round((inRange / total) * 100), stroke: '#505442', bar: 'bg-olive-700 dark:bg-olive-400' },
-    { label: 'Overpaid', count: overpaid, pct: Math.round((overpaid / total) * 100), stroke: '#A6AA93', bar: 'bg-olive-400' },
+  const meta = [
+    {
+      label: 'Underpaid',
+      count: underpaid,
+      strokeClass: 'stroke-rose-600 dark:stroke-rose-400',
+      barClass: 'bg-rose-600 dark:bg-rose-400',
+    },
+    {
+      label: locale === 'en' ? 'In Range' : 'Trong dải',
+      count: inRange,
+      strokeClass: 'stroke-moss-600 dark:stroke-moss-400',
+      barClass: 'bg-moss-600 dark:bg-moss-400',
+    },
+    {
+      label: 'Overpaid',
+      count: overpaid,
+      strokeClass: 'stroke-ochre-500 dark:stroke-ochre-400',
+      barClass: 'bg-ochre-500 dark:bg-ochre-400',
+    },
   ];
+  const geometries = computeDonutSegments(
+    meta.map((item) => item.count),
+    r,
+    2.5,
+  );
+  const segs = meta.map((item, idx) => ({ ...item, ...geometries[idx] }));
 
-  let acc = 0;
   return (
     <div className="grid items-center gap-6 md:grid-cols-12">
       <div className="flex flex-col items-center md:col-span-5">
-        <svg viewBox="0 0 150 150" className="h-44 w-44">
+        <svg viewBox="0 0 150 150" className="h-44 w-44" role="img" aria-label={totalLabel}>
           <circle cx="75" cy="75" r={r} fill="none" className="stroke-olive-100 dark:stroke-olive-800" strokeWidth="12" />
-          {segs.map((seg) => {
-            const len = (seg.count / total) * circ;
-            const offset = circ * 0.25 - acc;
-            acc += len;
-            return (
-              <circle
-                key={seg.label}
-                cx="75"
-                cy="75"
-                r={r}
-                fill="none"
-                stroke={seg.stroke}
-                strokeWidth="12"
-                strokeDasharray={`${Math.max(0, len - 2)} ${circ}`}
-                strokeDashoffset={offset}
-              />
-            );
-          })}
+          <g transform="rotate(-90 75 75)">
+            {segs.map((seg) =>
+              seg.count > 0 ? (
+                <circle
+                  key={seg.label}
+                  cx="75"
+                  cy="75"
+                  r={r}
+                  fill="none"
+                  className={seg.strokeClass}
+                  strokeWidth="12"
+                  strokeDasharray={`${seg.dashLength} ${seg.circumference}`}
+                  strokeDashoffset={seg.dashOffset}
+                />
+              ) : null,
+            )}
+          </g>
           <text x="75" y="70" textAnchor="middle" className="fill-olive-500 text-[10px] font-medium dark:fill-olive-400">
             {totalLabel}
           </text>
@@ -177,11 +196,17 @@ function PayEquityDonut({
         {segs.map((seg) => (
           <div key={seg.label}>
             <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
-              <span className="text-olive-800 dark:text-olive-100">{seg.label} ({seg.count})</span>
-              <span className="tabular-nums text-olive-600 dark:text-olive-300">{seg.pct}%</span>
+              <span className="inline-flex items-center gap-2 text-olive-800 dark:text-olive-100">
+                <span className={`inline-block h-2.5 w-2.5 rounded-full ${seg.barClass}`} aria-hidden="true" />
+                {seg.label} ({seg.count})
+              </span>
+              <span className="tabular-nums text-olive-600 dark:text-olive-300">{seg.displayPct}%</span>
             </div>
             <div className="h-2 rounded-full bg-olive-100 dark:bg-olive-800">
-              <div className={`h-2 rounded-full ${seg.bar}`} style={{ width: `${Math.max(seg.count > 0 ? 4 : 0, seg.pct)}%` }} />
+              <div
+                className={`h-2 rounded-full transition-all duration-300 ${seg.barClass}`}
+                style={{ width: `${seg.count > 0 ? Math.max(2, seg.exactPct) : 0}%` }}
+              />
             </div>
           </div>
         ))}
@@ -193,7 +218,7 @@ function PayEquityDonut({
 function LoginRequiredModal({ onClose }: { onClose: () => void }) {
   const { locale } = useTranslation();
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <ModalPortal onClose={onClose}>
       <section role="dialog" aria-modal="true" aria-labelledby="login-required-title" className="surface-card w-full max-w-md p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
           <div className="rounded-xl bg-olive-100 p-3 text-olive-700 dark:bg-olive-800 dark:text-olive-200"><LockKeyhole size={22} /></div>
@@ -212,7 +237,7 @@ function LoginRequiredModal({ onClose }: { onClose: () => void }) {
           <a href="/login" className="btn-olive">{locale === 'en' ? 'Sign In' : 'Đăng nhập'}</a>
         </div>
       </section>
-    </div>
+    </ModalPortal>
   );
 }
 
@@ -258,10 +283,9 @@ function Employee() {
       setSelectedDepartment(profile.department);
     }
     setForm((prev) => {
-      const nextAge = Math.max(18, profile.age ?? prev.age);
-      const maxExp = Math.max(0, +(nextAge - 18).toFixed(1));
-      const nextExp = Math.min(Math.max(0, profile.yearsExperience ?? prev.yearsOfExperience), maxExp);
-      const nextTenure = Math.min(Math.max(0, profile.simYearsAtCompany ?? prev.simYearsAtCompany), nextExp);
+      const nextAge = normalizePredictionAge(profile.age, prev.age);
+      const nextExp = normalizePredictionExperience(profile.yearsExperience, nextAge, prev.yearsOfExperience);
+      const nextTenure = Math.min(Math.max(0, Math.round((profile.simYearsAtCompany ?? prev.simYearsAtCompany) * 2) / 2), nextExp);
       return {
         ...prev,
         age: nextAge,
@@ -353,13 +377,11 @@ function Employee() {
     setForm((prev) => {
       const next = { ...prev, [key]: val };
       if (key === 'age') {
-        next.age = Math.max(18, Math.min(65, val));
-        const allowedExp = Math.max(0, +(next.age - 18).toFixed(1));
-        if (next.yearsOfExperience > allowedExp) next.yearsOfExperience = allowedExp;
+        next.age = normalizePredictionAge(val, prev.age);
+        next.yearsOfExperience = normalizePredictionExperience(next.yearsOfExperience, next.age, prev.yearsOfExperience);
       }
       if (key === 'yearsOfExperience') {
-        const allowedExp = Math.max(0, +(next.age - 18).toFixed(1));
-        next.yearsOfExperience = Math.max(0, Math.min(val, allowedExp));
+        next.yearsOfExperience = normalizePredictionExperience(val, next.age, prev.yearsOfExperience);
       }
       if (next.simYearsAtCompany > next.yearsOfExperience) {
         next.simYearsAtCompany = next.yearsOfExperience;
@@ -501,9 +523,9 @@ function Employee() {
             </label>
             <label className="block text-sm sm:col-span-2">
               <span className="font-medium text-olive-700 dark:text-olive-200">
-                {t('dash.empAge')} <b className="float-right tabular-nums text-olive-700 dark:text-olive-300">{form.age}</b>
+                {t('dash.empAge')} <b className="float-right tabular-nums text-olive-700 dark:text-olive-300">{Math.round(form.age)}</b>
               </span>
-              <input disabled={!modelReady} type="range" min="18" max="65" value={form.age} onChange={(e) => updateNumeric('age', +e.target.value)} className="mt-3 w-full accent-moss-600 dark:accent-moss-400" />
+              <input disabled={!modelReady} type="range" min="18" max="65" step="1" value={Math.round(form.age)} onChange={(e) => updateNumeric('age', +e.target.value)} className="mt-3 w-full accent-moss-600 dark:accent-moss-400" />
             </label>
             <label className="block text-sm sm:col-span-2">
               <span className="font-medium text-olive-700 dark:text-olive-200">
@@ -960,7 +982,7 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
       </section>
 
       {proposalTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setProposalTarget(null); }}>
+        <ModalPortal onClose={() => setProposalTarget(null)}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -983,11 +1005,11 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
               <button disabled={submitProposal.isPending} className="btn-olive">{submitProposal.isPending ? t('common.saving') : t('dash.mgrProposeSalary')}</button>
             </div>
           </form>
-        </div>
+        </ModalPortal>
       )}
 
       {assessTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setAssessTarget(null); }}>
+        <ModalPortal onClose={() => setAssessTarget(null)}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1010,11 +1032,11 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
               <button disabled={submitAssessment.isPending} className="btn-olive">{submitAssessment.isPending ? t('common.saving') : t('common.save')}</button>
             </div>
           </form>
-        </div>
+        </ModalPortal>
       )}
 
       {aiDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setAiDetail(null); }}>
+        <ModalPortal onClose={() => setAiDetail(null)}>
           <section role="dialog" aria-modal="true" className="surface-card max-h-[90vh] w-full max-w-lg overflow-y-auto p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-olive-100 pb-3 dark:border-olive-800">
               <div>
@@ -1069,7 +1091,7 @@ function Manager({ isManager, onRequireLogin }: { isManager: boolean; onRequireL
               <button type="button" onClick={() => setAiDetail(null)} className="btn-outline-olive">{t('common.close')}</button>
             </div>
           </section>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

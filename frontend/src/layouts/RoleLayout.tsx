@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { ModalPortal } from '@/components/ui/ModalPortal';
 import { ThemeLangControls } from '@/components/ui/ThemeLangControls';
 import { changePassword } from '@/features/auth/api/login';
 import type { TranslationKey } from '@/i18n/vi';
@@ -290,10 +291,7 @@ export default function RoleLayout() {
 
       {/* Change Password Modal */}
       {pwdModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm"
-          onMouseDown={(e) => { if (e.target === e.currentTarget) setPwdModalOpen(false); }}
-        >
+        <ModalPortal onClose={() => setPwdModalOpen(false)}>
           <section role="dialog" aria-modal="true" className="surface-card w-full max-w-md p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-olive-100 pb-3 dark:border-olive-800">
               <h2 className="text-lg font-bold text-olive-950 dark:text-olive-50">{t('account.pwdModalTitle')}</h2>
@@ -351,7 +349,7 @@ export default function RoleLayout() {
               </div>
             </form>
           </section>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

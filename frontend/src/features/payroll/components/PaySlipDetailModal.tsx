@@ -1,4 +1,5 @@
 import { X } from 'lucide-react';
+import { ModalPortal } from '@/components/ui/ModalPortal';
 import { useTranslation } from '@/store/useLocaleStore';
 import type { IPaySlip } from '../types/payroll.types';
 import { TaxBreakdownTable } from './TaxBreakdownTable';
@@ -9,13 +10,7 @@ export function PaySlipDetailModal({ paySlip, onClose }: { paySlip: IPaySlip | n
   const { t, locale } = useTranslation();
   if (!paySlip) return null;
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-olive-950/65 p-4 backdrop-blur-sm"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
+    <ModalPortal onClose={onClose}>
       <section role="dialog" aria-modal="true" aria-labelledby="payslip-title" className="surface-card max-h-[90vh] w-full max-w-2xl overflow-y-auto p-6 shadow-2xl">
         <div className="flex items-start justify-between border-b border-olive-100 pb-4 dark:border-olive-700">
           <div>
@@ -67,6 +62,6 @@ export function PaySlipDetailModal({ paySlip, onClose }: { paySlip: IPaySlip | n
           <TaxBreakdownTable deductions={paySlip.taxBreakdown ?? []} />
         </div>
       </section>
-    </div>
+    </ModalPortal>
   );
 }
