@@ -1,4 +1,4 @@
-﻿# AI CompHub
+# AI CompHub
 
 AI CompHub is an HR compensation intelligence platform combining a React/Vite dashboard, a slim FastAPI HR backend (PostgreSQL/SQLite async persistence, JWT/RBAC, payroll workflows), and a **dedicated ML microservice (`ml_service/`)** running the 19-feature salary prediction pipeline from the `ML` branch.
 
