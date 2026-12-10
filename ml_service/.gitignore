@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+catboost_info/
+
+# Local config
+.env
+.env.*
+!.env.example
+
+# Local datasets & generated model artifacts (train after providing Salary_Data.csv)
+archive/*.csv
+archive/*.xlsx
+archive/*.parquet
+model_registry/*.pkl
+model_registry/*.joblib
+input/*
+output/
